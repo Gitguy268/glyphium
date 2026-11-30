@@ -2413,7 +2413,7 @@ dependencies = [
 [[package]]
 name = "omni"
 version = "0.2.0"
-source = "git+https://github.com/Gitguy268/omni.cpp?rev=021fb11#021fb119869356306c33225646bc98f93afc6403"
+source = "git+https://github.com/Gitguy268/omni.cpp?rev=c9e7ff0#c9e7ff0f64665c56a1f88ea04983226318d87c93"
 dependencies = [
  "omni-sys",
  "serde_json",
@@ -2422,7 +2422,7 @@ dependencies = [
 [[package]]
 name = "omni-sys"
 version = "0.2.0"
-source = "git+https://github.com/Gitguy268/omni.cpp?rev=021fb11#021fb119869356306c33225646bc98f93afc6403"
+source = "git+https://github.com/Gitguy268/omni.cpp?rev=c9e7ff0#c9e7ff0f64665c56a1f88ea04983226318d87c93"
 
 [[package]]
 name = "once_cell"
