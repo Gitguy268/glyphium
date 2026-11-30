@@ -5,6 +5,7 @@
 //! changed. Panes in hidden tabs keep parsing but draw nothing.
 
 mod assist;
+mod assist_engine;
 mod assist_model;
 mod chrome;
 mod config;
@@ -298,12 +299,13 @@ impl App {
             eprintln!("glyphium: {w}");
         }
         let config_stamp = config_stamp(config_path.as_deref());
-        let assistant = {
+        let mut assistant = {
             let proxy = std::sync::Mutex::new(proxy.clone());
             assist_model::Assistant::new(move |e| {
                 let _ = proxy.lock().map(|p| p.send_event(UserEvent::Assist(e)));
             })
         };
+        assistant.set_engine(config.assist_engine);
         let shell_dir = config::dir().and_then(|d| shell_integration::install(&d.join("shell")));
         Self {
             assistant,
@@ -878,6 +880,7 @@ impl App {
     /// Makes `new` the config in force, changing only what differs: fonts, cursor, window
     /// blur, padding, Option key, colours.
     fn apply_config(&mut self, new: config::Config) {
+        self.assistant.set_engine(new.assist_engine);
         let old = std::mem::replace(&mut self.config, new);
         if (old.font_pt, &old.font_family, old.line_height) != (self.config.font_pt, &self.config.font_family, self.config.line_height) {
             let scale = self.window().scale_factor() as f32;
@@ -919,7 +922,7 @@ impl App {
         }
         // Where opacity steps from when the config has none: the theme's suggestion.
         let base = self.themes.resolve(&config::Config { opacity: None, ..self.config.clone() }, &self.theme, self.dark_appearance).1;
-        let shells = ["zsh", "bash", "fish"].into_iter().filter(|s| shell_integration::resolve(s).is_some()).map(String::from);
+        let shells = ["zsh", "bash", "fish", "nu"].into_iter().filter(|s| shell_integration::resolve(s).is_some()).map(String::from);
         self.settings = Some(settings::Settings::new(&self.config, &self.theme, &self.themes.names(), fonts, base).with_shells(shells));
         self.request_redraw();
     }
@@ -2510,5 +2513,7 @@ fn main() {
     }
     let mut app = App::new(proxy, profile, config::path(config_flag), script_steps);
     event_loop.run_app(&mut app).expect("event loop");
+    // process::exit skips destructors, so stop an engine server the assistant started.
+    app.assistant.shutdown();
     std::process::exit(app.exit_code);
 }

@@ -121,16 +121,28 @@ Answers come from three places, in this order:
 
 1. **Recipes** for things a small model gets wrong: `install brew` (Homebrew's official installer), oh-my-fish, oh-my-zsh, `update everything`, switching shells, and every tool in the Extras menu. Each uses the right package name for Homebrew, apt, apk, dnf or pacman.
 2. **Typo fixes** for command names and for the subcommands of git, brew, apt, npm, docker, pip and cargo. Commands that exist on your `PATH` are left alone.
-3. **A small language model**, run on this computer with llama.cpp. The first time it's needed, Glyphium asks before downloading it (531 MB) into `~/.config/glyphium/models`. After that it answers in well under a second. Nothing you type leaves the computer.
+3. **A small language model**, run on this computer with llama.cpp (or another engine, below). The first time it's needed, Glyphium asks before downloading it (531 MB) into `~/.config/glyphium/models`. After that it answers in well under a second. Nothing you type leaves the computer.
 
 The default model is [Qwen2.5-Coder 0.5B NL2Bash](https://huggingface.co/burhan2753y/qwen2.5-coder-0.5b-nl2bash-gguf) (Apache-2.0). It scored best of three candidates on [TabShell](https://github.com/Gitguy268/tabshell)'s 42-case eval: 40/42 with recipes and typo fixes in front. `assist_model` switches to `qwen-coder` (Qwen2.5-Coder 0.5B Instruct) or `k2-system1` (K2-Horizon 0.9B System 1). [kev-0.8b](https://huggingface.co/jaredpalmer/kev-0.8b) was considered, but it picks between given answers and can't write a command.
+
+The model can also run on another engine, chosen with the **Assistant engine** row in Settings or `assist_engine` in the config. Each reads the same downloaded model file and starts on the first question; Glyphium stops it when it quits.
+
+| `assist_engine` | Engine | Install from Extras › Engines |
+|---|---|---|
+| `builtin` (default) | llama.cpp inside the app | nothing to install |
+| `omni` | [omni.cpp](https://github.com/Gitguy268/omni.cpp)'s `omni serve`; MLX on Apple silicon | omni |
+| `shimmy` | [shimmy](https://github.com/Michael-A-Kuykendall/shimmy) (Rust) | shimmy |
+| `python` | llama-cpp-python, in a Python env in the settings folder | Python engine |
+
+Built with `--features assist-omni` (and `OMNI_LIB_DIR` pointing at a `libomni` built with `-DOMNI_SHARED=ON`), the `omni` engine runs inside the app through omni.cpp's Rust binding instead.
 
 <p align="center"><img src="docs/images/ask.webp" alt="The assistant offering Homebrew's installer, with a warning that it runs a script from the internet" width="800"></p>
 
 ### Shells, Extras and the cheatsheet
 
-- **Shell for new tabs:** Settings has a **Shell for new tabs** row: your login shell, or zsh, bash or fish when they're installed. The config key is `shell`.
-- **Extras menu:** tools from [terminals-are-sexy](https://github.com/k4m4/terminals-are-sexy), including fish, oh-my-fish, Fisher, oh-my-zsh, zsh-autosuggestions, fzf, zoxide, ripgrep and tmux. Choosing one shows its install command in the assistant popover, to confirm.
+- **Shell for new tabs:** Settings has a **Shell for new tabs** row: your login shell, or zsh, bash, fish or [nushell](https://github.com/nushell/nushell) when they're installed. The config key is `shell`. nushell gets the command-not-found hook too, through its vendor autoload folder.
+- **Extras menu:** tools from [terminals-are-sexy](https://github.com/k4m4/terminals-are-sexy), including fish, nushell, oh-my-fish, Fisher, oh-my-zsh, [powerlevel10k](https://github.com/romkatv/powerlevel10k), zsh-autosuggestions, fzf, zoxide, ripgrep, the_silver_searcher and tmux, plus the assistant's engines. Choosing one shows its install command in the assistant popover, to confirm.
+- **Gogh themes:** Extras › Themes › Gogh theme asks for a name from [Gogh](https://gogh-co.github.io/Gogh/)'s 250+ schemes and saves it as a theme file, which then shows up in Settings.
 - **Help › Cheatsheet (Cmd+/):** Glyphium's shortcuts, command-line editing and a few macOS commands.
 
 <p align="center"><img src="docs/images/cheatsheet.webp" alt="The cheatsheet: Glyphium shortcuts, command-line keys, files and macOS commands in two columns" width="800"></p>
@@ -249,7 +261,13 @@ GLYPHIUM_TEST_MODEL=~/.config/glyphium/models/qwen2.5-coder-0.5b-bash-gguf.gguf 
   cargo test --release -p glyphium real_model -- --ignored --nocapture
 ```
 
-CI runs the first line and clippy on macOS for every push and pull request.
+The other engines have their own check. It asks each installed one (omni, shimmy, the Python engine) for a command with the same file:
+
+```sh
+GLYPHIUM_TEST_ENGINE_MODEL=path/to/model.gguf cargo test --release -p glyphium engines_answer -- --ignored --nocapture
+```
+
+CI runs the first line and clippy on macOS for every push and pull request. The `assist-omni` build and the engines need software CI doesn't install, so they were checked by hand: all three engines answered with Qwen3 0.6B, omni both as `omni serve` and in-process, and nushell 0.117's hook sent the not-found signal in an interactive session.
 
 ## Licence
 

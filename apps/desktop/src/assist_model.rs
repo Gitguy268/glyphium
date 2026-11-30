@@ -10,6 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::assist::ModelInfo;
+use crate::assist_engine::{self, Engine};
 
 #[derive(Debug)]
 pub enum Event {
@@ -27,11 +28,17 @@ struct Job {
     messages: Vec<(&'static str, String)>,
 }
 
+type Pid = std::sync::Arc<std::sync::Mutex<Option<u32>>>;
+
 type Notify = std::sync::Arc<dyn Fn(Event) + Send + Sync>;
 
 pub struct Assistant {
     notify: Notify,
     worker: Option<Sender<Job>>,
+    /// The thread that talks to omni, shimmy or the Python engine, and the engine's process id.
+    engine_worker: Option<Sender<Job>>,
+    engine_pid: Pid,
+    engine: Engine,
     downloading: bool,
     stub: Option<String>,
 }
@@ -47,7 +54,31 @@ pub fn model_path(m: &ModelInfo) -> Option<PathBuf> {
 
 impl Assistant {
     pub fn new(notify: impl Fn(Event) + Send + Sync + 'static) -> Self {
-        Self { notify: std::sync::Arc::new(notify), worker: None, downloading: false, stub: std::env::var("GLYPHIUM_ASSIST_STUB").ok() }
+        Self {
+            notify: std::sync::Arc::new(notify),
+            worker: None,
+            engine_worker: None,
+            engine_pid: Pid::default(),
+            engine: Engine::Builtin,
+            downloading: false,
+            stub: std::env::var("GLYPHIUM_ASSIST_STUB").ok(),
+        }
+    }
+
+    /// Which engine answers: the built-in llama.cpp, omni, shimmy or the Python engine.
+    pub fn set_engine(&mut self, engine: Engine) {
+        if engine != self.engine {
+            self.shutdown();
+            self.engine = engine;
+        }
+    }
+
+    /// Stops an engine server this app started (it would outlive the app otherwise).
+    pub fn shutdown(&mut self) {
+        self.engine_worker = None;
+        if let Some(pid) = self.engine_pid.lock().ok().and_then(|mut p| p.take()) {
+            let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
+        }
     }
 
     /// True when the model can answer now: downloaded in full (or stubbed).
@@ -70,6 +101,9 @@ impl Assistant {
             return;
         };
         let job = Job { id, path, messages };
+        if self.engine != Engine::Builtin {
+            return self.ask_engine(job);
+        }
         if let Some(tx) = &self.worker {
             match tx.send(job) {
                 Ok(()) => return,
@@ -87,6 +121,37 @@ impl Assistant {
             self.worker = Some(tx);
         } else {
             (self.notify)(Event::Answer { id, reply: Err("could not start the model thread".into()) });
+        }
+    }
+
+    fn ask_engine(&mut self, job: Job) {
+        let job = match &self.engine_worker {
+            Some(tx) => match tx.send(job) {
+                Ok(()) => return,
+                Err(e) => e.0,
+            },
+            None => job,
+        };
+        let (tx, rx) = channel::<Job>();
+        let (notify, engine, pid) = (self.notify.clone(), self.engine, self.engine_pid.clone());
+        let spawned = thread::Builder::new().name("glyphium-engine".into()).spawn(move || {
+            let mut server = None;
+            for job in rx {
+                let reply = assist_engine::ensure(&mut server, engine, &job.path).and_then(|s| {
+                    if let Ok(mut p) = pid.lock() {
+                        *p = Some(s.pid());
+                    }
+                    assist_engine::ask(s, &job.messages)
+                });
+                notify(Event::Answer { id: job.id, reply });
+            }
+        });
+        match spawned {
+            Ok(_) => {
+                let _ = tx.send(job);
+                self.engine_worker = Some(tx);
+            }
+            Err(_) => (self.notify)(Event::Answer { id: job.id, reply: Err("could not start the engine thread".into()) }),
         }
     }
 

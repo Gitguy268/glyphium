@@ -18,10 +18,15 @@ arboard = "3"
 png = "0.18"
 # The command assistant's model runner (llama.cpp, built from source; CPU only).
 llama-cpp-2 = { version = "=0.1.161", default-features = false, optional = true }
+# omni.cpp in-process through its Rust binding (needs libomni: build omni.cpp with
+# -DOMNI_SHARED=ON and set OMNI_LIB_DIR, or install it). Off by default; without it the omni
+# engine runs as `omni serve`.
+omni = { git = "https://github.com/Gitguy268/omni.cpp", rev = "021fb11", optional = true }
 
 [features]
 default = ["assist-model"]
 assist-model = ["dep:llama-cpp-2"]
+assist-omni = ["dep:omni"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.21", default-features = false }

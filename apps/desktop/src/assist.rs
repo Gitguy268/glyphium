@@ -105,6 +105,15 @@ pub const OMF_INSTALL: &str = "curl -fsSL https://raw.githubusercontent.com/oh-m
 const OMZ_INSTALL: &str = "sh -c \"$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)\"";
 const FISHER_INSTALL: &str = "fish -c 'curl -sL https://raw.githubusercontent.com/jorgebucaran/fisher/main/functions/fisher.fish | source && fisher install jorgebucaran/fisher'";
 pub const BREW_INSTALL: &str = "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"";
+const P10K_INSTALL: &str = "git clone --depth=1 https://github.com/romkatv/powerlevel10k.git ~/powerlevel10k && echo 'source ~/powerlevel10k/powerlevel10k.zsh-theme' >> ~/.zshrc && echo 'Open a new zsh tab; p10k configure runs the first time.'";
+/// omni from Homebrew on a Mac; elsewhere the release archive, checked against its SHA256SUMS.
+const OMNI_INSTALL: &str = r##"sh -c 'set -e; if [ "$(uname -s)" = Darwin ]; then brew trust gitguy268/tap && brew install gitguy268/tap/omni; else a=omni-linux-x86_64; [ "$(uname -m)" = aarch64 ] && a=omni-linux-arm64; u=https://github.com/Gitguy268/omni.cpp/releases/download/latest; d=$(mktemp -d); curl -fsSL -o "$d/$a.tar.gz" "$u/$a.tar.gz"; curl -fsSL -o "$d/SUMS" "$u/SHA256SUMS.txt"; (cd "$d" && grep " $a.tar.gz$" SUMS | sha256sum -c -); mkdir -p ~/.local/share ~/.local/bin; tar -xzf "$d/$a.tar.gz" -C ~/.local/share; ln -sf ~/.local/share/$a/omni ~/.local/bin/omni; echo "omni is in ~/.local/bin"; fi'"##;
+/// shimmy's release binary into ~/.local/bin, checked against its SHA256SUMS.
+const SHIMMY_INSTALL: &str = r##"sh -c 'set -e; case "$(uname -s)-$(uname -m)" in Darwin-arm64) a=shimmy-macos-arm64;; Linux-x86_64) a=shimmy-linux-x86_64;; Linux-aarch64) a=shimmy-linux-arm64;; *) echo "shimmy has no build for this computer"; exit 1;; esac; u=https://github.com/Michael-A-Kuykendall/shimmy/releases/download/v2.6.7; d=$(mktemp -d); curl -fsSL -o "$d/$a.tar.gz" "$u/$a.tar.gz"; curl -fsSL -o "$d/SUMS" "$u/SHA256SUMS"; (cd "$d" && grep " $a.tar.gz$" SUMS | shasum -a 256 -c -); mkdir -p ~/.local/bin; tar -xzf "$d/$a.tar.gz" -C "$d"; cp "$d/shimmy" ~/.local/bin/shimmy; chmod +x ~/.local/bin/shimmy; echo "shimmy is in ~/.local/bin"'"##;
+/// A Python env in the settings folder with llama-cpp-python (a prebuilt wheel: Metal on a Mac).
+const PYTHON_ENGINE_INSTALL: &str = r##"sh -c 'set -e; d="${GLYPHIUM_CONFIG_DIR:-$HOME/.config/glyphium}/engines/python"; i=https://abetlen.github.io/llama-cpp-python/whl/cpu; [ "$(uname -s)" = Darwin ] && i=https://abetlen.github.io/llama-cpp-python/whl/metal; if command -v uv >/dev/null; then uv venv --allow-existing --python 3.12 "$d"; uv pip install --python "$d/bin/python" --extra-index-url "$i" --only-binary llama-cpp-python llama-cpp-python; else python3 -m venv "$d"; "$d/bin/pip" install --extra-index-url "$i" --only-binary llama-cpp-python llama-cpp-python; fi; echo "Done: Settings, Assistant engine, Python"'"##;
+/// Downloads one Gogh theme by name and writes it as a theme file Settings can pick.
+const GOGH_IMPORT: &str = r##"sh -c 'printf "Gogh theme name (see gogh-co.github.io/Gogh): "; read t; n=$(printf %s "$t" | tr "A-Z " "a-z-"); f="${GLYPHIUM_CONFIG_DIR:-$HOME/.config/glyphium}/themes/gogh-$n.ghostty"; mkdir -p "$(dirname "$f")"; curl -fsSL "https://raw.githubusercontent.com/Gogh-Co/Gogh/master/themes/$(printf %s "$t" | sed "s/ /%20/g").yml" | awk -F"\047" "/^color_[0-9][0-9]:/ { print \"palette = \" (substr(\$1, 7, 2) - 1) \"=\" \$2 } /^background:/ { print \"background = \" \$2 } /^foreground:/ { print \"foreground = \" \$2 } /^cursor:/ { print \"cursor-color = \" \$2 }" > "$f.part" && grep -q palette "$f.part" && mv "$f.part" "$f" && echo "Saved $f. Pick gogh-$n in Settings." || { rm -f "$f.part"; echo "No Gogh theme called $t."; }'"##;
 
 pub const EXTRAS: &[Extra] = &[
     pkg("fish", "Shells", "fish", "Smart, friendly shell with suggestions as you type.", "https://fishshell.com"),
@@ -115,6 +124,12 @@ pub const EXTRAS: &[Extra] = &[
     Extra { name: "oh-my-zsh", group: "Shells", what: "Community framework for zsh settings, themes and plugins.", url: "https://github.com/ohmyzsh/ohmyzsh", bin: None, brew: None, linux: None, script: Some(OMZ_INSTALL), needs: "zsh, git and curl" },
     Extra { name: "zsh-autosuggestions", group: "Shells", what: "Fish-like suggestions for zsh as you type.", url: "https://github.com/zsh-users/zsh-autosuggestions", bin: None, brew: Some("zsh-autosuggestions"), linux: Some("zsh-autosuggestions"), script: None, needs: "" },
     Extra { name: "zsh-syntax-highlighting", group: "Shells", what: "Fish-like syntax highlighting for zsh.", url: "https://github.com/zsh-users/zsh-syntax-highlighting", bin: None, brew: Some("zsh-syntax-highlighting"), linux: Some("zsh-syntax-highlighting"), script: None, needs: "" },
+    Extra { name: "nushell", group: "Shells", what: "A shell where commands pass tables, not text.", url: "https://github.com/nushell/nushell", bin: Some("nu"), brew: Some("nushell"), linux: None, script: None, needs: "" },
+    Extra { name: "powerlevel10k", group: "Shells", what: "A fast zsh prompt theme with a setup wizard.", url: "https://github.com/romkatv/powerlevel10k", bin: None, brew: None, linux: None, script: Some(P10K_INSTALL), needs: "zsh and git" },
+    Extra { name: "omni", group: "Engines", what: "omni.cpp: runs the assistant's model, on MLX on Apple silicon.", url: "https://github.com/Gitguy268/omni.cpp", bin: Some("omni"), brew: None, linux: None, script: Some(OMNI_INSTALL), needs: "" },
+    Extra { name: "shimmy", group: "Engines", what: "A Rust GGUF server; its authors test it on Qwen3 and Llama 3.2.", url: "https://github.com/Michael-A-Kuykendall/shimmy", bin: Some("shimmy"), brew: None, linux: None, script: Some(SHIMMY_INSTALL), needs: "" },
+    Extra { name: "Python engine", group: "Engines", what: "llama-cpp-python in a Python env in the settings folder.", url: "https://github.com/abetlen/llama-cpp-python", bin: None, brew: None, linux: None, script: Some(PYTHON_ENGINE_INSTALL), needs: "python3 or uv" },
+    Extra { name: "Gogh theme", group: "Themes", what: "Adds one of Gogh's 250+ colour schemes to Settings › Theme.", url: "https://github.com/Gogh-Co/Gogh", bin: None, brew: None, linux: None, script: Some(GOGH_IMPORT), needs: "curl" },
     pkg("fzf", "Tools", "fzf", "Fuzzy finder for files, history and anything you pipe in.", "https://github.com/junegunn/fzf"),
     pkg("zoxide", "Tools", "zoxide", "A cd that remembers where you go: z proj jumps there.", "https://github.com/ajeetdsouza/zoxide"),
     pkg("tmux", "Tools", "tmux", "Terminal multiplexer: panes, windows, detachable sessions.", "https://github.com/tmux/tmux"),
@@ -209,7 +224,7 @@ pub fn nearest<'a>(word: &str, vocab: impl IntoIterator<Item = &'a str>) -> Opti
 // ---------- recipes ----------
 
 const FILLER: &[&str] = &["please ", "pls ", "can you ", "could you ", "how do i ", "how to ", "i want to ", "i'd like to ", "help me ", "let's ", "lets "];
-const VOCAB: &[&str] = &["install", "update", "upgrade", "everything", "system", "packages", "switch", "change", "use", "start", "open", "shell", "homebrew", "brew", "oh", "my", "fish", "zsh", "bash", "fisher", "omf", "the", "to", "a", "get", "add", "setup", "set", "up"];
+const VOCAB: &[&str] = &["install", "update", "upgrade", "everything", "system", "packages", "switch", "change", "use", "start", "open", "shell", "homebrew", "brew", "oh", "my", "fish", "zsh", "bash", "nu", "nushell", "fisher", "omf", "the", "to", "a", "get", "add", "setup", "set", "up"];
 
 /// Lower case, filler words dropped, each word snapped to the recipe vocabulary when it's a near miss.
 pub fn normalize(text: &str) -> String {
@@ -280,8 +295,11 @@ pub fn recipe(text: &str, sys: System) -> Option<Answer> {
     }
     if matches!(words.first(), Some(&("switch" | "change" | "use" | "start" | "open"))) {
         let rest: Vec<&str> = words[1..].iter().copied().filter(|w| !matches!(*w, "to" | "the" | "a" | "shell")).collect();
-        if let [sh @ ("zsh" | "fish" | "bash")] = rest.as_slice() {
-            return cmd(format!("exec {sh} -l"), "Starts it in this pane. Settings → Shell makes it the default for new tabs.");
+        if let [sh @ ("zsh" | "fish" | "bash" | "nu" | "nushell")] = rest.as_slice() {
+            // nu has no -l login flag of its own spelling; --login is the same.
+            let sh = if *sh == "nushell" { "nu" } else { sh };
+            let flag = if sh == "nu" { "--login" } else { "-l" };
+            return cmd(format!("exec {sh} {flag}"), "Starts it in this pane. Settings → Shell makes it the default for new tabs.");
         }
     }
     None
