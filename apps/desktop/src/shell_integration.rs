@@ -1,4 +1,4 @@
-//! Shell integration for the assistant: when zsh or fish can't find a command, it tells the
+//! Shell integration for the assistant: when zsh, fish or nu can't find a command, it tells the
 //! terminal with a private escape sequence (`OSC 7777 ; assist ; <base64 of the line>`), and
 //! Glyphium offers a fix. The files are written to `shell/` in the settings folder at start-up.
 //!
@@ -49,6 +49,22 @@ if status is-interactive
 end
 "#;
 
+// nushell reads `nushell/vendor/autoload/*.nu` from each XDG_DATA_DIRS folder (nu 0.101 and
+// later), so it gets the hook the same way fish does.
+const NU_HOOK: &str = r#"# Written by Glyphium on every start. Puts XDG_DATA_DIRS back, then tells the terminal about
+# commands nu can't find, so it can offer a fix. A hook you set yourself wins.
+if 'GLYPHIUM_XDG_DATA_DIRS' in $env {
+    if ($env.GLYPHIUM_XDG_DATA_DIRS | is-empty) { hide-env XDG_DATA_DIRS } else { $env.XDG_DATA_DIRS = $env.GLYPHIUM_XDG_DATA_DIRS }
+    hide-env GLYPHIUM_XDG_DATA_DIRS
+}
+if ($env.config.hooks.command_not_found? | is-empty) {
+    $env.config.hooks.command_not_found = {|cmd|
+        if (is-terminal --stderr) { print --stderr --no-newline $"\e]7777;assist;($cmd | encode base64)\u{7}" }
+        null
+    }
+}
+"#;
+
 const BASH_HOOK: &str = r#"# Glyphium: add `source ~/.config/glyphium/shell/glyphium.bash` to ~/.bashrc (bash 4 or newer)
 # to get fix suggestions for commands bash can't find.
 if [ -n "$BASH_VERSION" ] && ! declare -F command_not_found_handle >/dev/null; then
@@ -63,10 +79,11 @@ fi
 /// Writes the integration files under `dir` (normally `<settings>/shell`). Returns `dir` if all
 /// were written.
 pub fn install(dir: &Path) -> Option<PathBuf> {
-    let files: [(PathBuf, &str); 4] = [
+    let files: [(PathBuf, &str); 5] = [
         (dir.join("zsh/.zshenv"), ZSHENV),
         (dir.join("glyphium.zsh"), ZSH_HOOK),
         (dir.join("fish-data/fish/vendor_conf.d/glyphium.fish"), FISH_HOOK),
+        (dir.join("nu-data/nushell/vendor/autoload/glyphium.nu"), NU_HOOK),
         (dir.join("glyphium.bash"), BASH_HOOK),
     ];
     for (path, text) in files {
@@ -83,7 +100,7 @@ pub fn shell_name(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program).trim_start_matches('-')
 }
 
-/// Adds the environment that loads the hook for `program`, if it's zsh or fish. `env` reads the
+/// Adds the environment that loads the hook for `program`, if it's zsh, fish or nu. `env` reads the
 /// current environment (a parameter for tests).
 pub fn apply(profile: &mut Profile, program: &str, dir: &Path, env: &dyn Fn(&str) -> Option<String>) {
     match shell_name(program) {
@@ -93,11 +110,12 @@ pub fn apply(profile: &mut Profile, program: &str, dir: &Path, env: &dyn Fn(&str
             }
             profile.env.insert("ZDOTDIR".into(), dir.join("zsh").display().to_string());
         }
-        "fish" => {
+        name @ ("fish" | "nu") => {
             let original = env("XDG_DATA_DIRS").unwrap_or_default();
             let base = if original.is_empty() { "/usr/local/share:/usr/share".to_string() } else { original.clone() };
+            let ours = dir.join(if name == "fish" { "fish-data" } else { "nu-data" });
             profile.env.insert("GLYPHIUM_XDG_DATA_DIRS".into(), original);
-            profile.env.insert("XDG_DATA_DIRS".into(), format!("{}:{base}", dir.join("fish-data").display()));
+            profile.env.insert("XDG_DATA_DIRS".into(), format!("{}:{base}", ours.display()));
         }
         _ => {}
     }

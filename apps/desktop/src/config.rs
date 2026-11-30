@@ -61,6 +61,8 @@ pub struct Config {
     pub assist_hook: bool,
     /// Which model the assistant downloads and runs (an id from `assist::MODELS`).
     pub assist_model: String,
+    /// What runs that model: the built-in llama.cpp, omni, shimmy or python.
+    pub assist_engine: crate::assist_engine::Engine,
 }
 
 impl Default for Config {
@@ -87,6 +89,7 @@ impl Default for Config {
             shell: None,
             assist_hook: true,
             assist_model: crate::assist::MODELS[0].id.into(),
+            assist_engine: crate::assist_engine::Engine::Builtin,
         }
     }
 }
@@ -150,6 +153,7 @@ pub const TEMPLATE: &str = r##"# Glyphium settings. Edit and switch back to the 
 # shell = zsh                         # for new tabs: zsh, bash, fish or a path; unset is your login shell
 # assist_hook = true                  # when zsh or fish can't find a command, offer a fix
 # assist_model = nl2bash              # nl2bash, qwen-coder or k2-system1 (downloaded on first use)
+# assist_engine = builtin             # builtin (llama.cpp), omni, shimmy or python (Extras › Engines installs them)
 "##;
 
 /// The file to read: `--config`, then `GLYPHIUM_CONFIG`, then `config.toml` in [`dir`].
@@ -242,6 +246,7 @@ pub fn parse(text: &str, theme_exists: &dyn Fn(&str) -> bool) -> (Config, Vec<St
             }
             "assist_hook" => parse_bool(value).map(|v| config.assist_hook = v).is_some(),
             "assist_model" => crate::assist::MODELS.iter().find(|m| m.id == value).map(|m| config.assist_model = m.id.into()).is_some(),
+            "assist_engine" => crate::assist_engine::Engine::parse(value).map(|e| config.assist_engine = e).is_some(),
             _ => {
                 // Colour keys are checked against a scratch theme, then kept as text.
                 let mut scratch = Theme::by_name("glass-dark").unwrap();
@@ -368,7 +373,7 @@ mod tests {
 
     #[test]
     fn reads_all_keys() {
-        let text = "# mine\n[glyphium]\nfont_size = 15.5\ntheme = \"graduation\"  # loud\nscrollback=500\nfont_family = \"SF Mono\"\nline_height = 1.4\ntheme_light = solarized-light\ntheme_dark = dracula\nopacity = 0.75\nblur = off\npadding = 12\nwindow_columns = 120\nwindow_rows = 40\ncursor_style = bar\ncursor_blink = false\noption_as_meta = yes\ncopy_on_select = true\nconfirm_paste = false\nbackground = #101010 # dark\npalette = 4=#3366ff\nshell = fish\nassist_hook = off\nassist_model = k2-system1\n";
+        let text = "# mine\n[glyphium]\nfont_size = 15.5\ntheme = \"graduation\"  # loud\nscrollback=500\nfont_family = \"SF Mono\"\nline_height = 1.4\ntheme_light = solarized-light\ntheme_dark = dracula\nopacity = 0.75\nblur = off\npadding = 12\nwindow_columns = 120\nwindow_rows = 40\ncursor_style = bar\ncursor_blink = false\noption_as_meta = yes\ncopy_on_select = true\nconfirm_paste = false\nbackground = #101010 # dark\npalette = 4=#3366ff\nshell = fish\nassist_hook = off\nassist_model = k2-system1\nassist_engine = omni\n";
         let (c, w) = parse(text, &builtin);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(
@@ -395,6 +400,7 @@ mod tests {
                 shell: Some("fish".into()),
                 assist_hook: false,
                 assist_model: "k2-system1".into(),
+                assist_engine: crate::assist_engine::Engine::Omni,
             }
         );
         assert_eq!(parse("assist_model = gpt9", &builtin).1.len(), 1, "unknown models warn");

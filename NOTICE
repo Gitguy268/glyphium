@@ -60,6 +60,14 @@ Linked into the desktop app (the assist-model feature, on by default):
   llama.cpp and ggml, built from source by llama-cpp-sys-2: Copyright (c) 2023-2026 The ggml
   authors, MIT.
 
+Linked only with the assist-omni feature (off by default):
+  omni and omni-sys (Gitguy268/omni.cpp, bindings/rust): MIT. They link libomni, which you build
+  or install yourself (omni.cpp, MIT, with llama.cpp and, on macOS, Apple's MLX, MIT).
+
+Included as a file the app writes to its settings folder:
+  apps/desktop/src/pyengine.py, the Python engine's server, shared with LvW-harness and usb-llms
+  (same author, MIT). It runs llama-cpp-python (MIT), installed only through Extras.
+
 Downloaded only when you ask the assistant and confirm (not bundled or redistributed):
   Qwen2.5-Coder 0.5B NL2Bash GGUF (burhan2753y/qwen2.5-coder-0.5b-nl2bash-gguf), fine-tuned from
   Qwen/Qwen2.5-Coder-0.5B-Instruct: Apache-2.0.
@@ -69,8 +77,11 @@ Downloaded only when you ask the assistant and confirm (not bundled or redistrib
   IFM/K2-Horizon-0.9B: Apache-2.0.
 
 Installed only if you choose them in Extras or the assistant and confirm the command:
-  Homebrew, oh-my-fish (MIT), oh-my-zsh (MIT), Fisher (MIT), fish (GPL-2.0), zsh and the other
-  Extras run their own installers or come from your package manager. Glyphium includes none of
+  Homebrew, oh-my-fish (MIT), oh-my-zsh (MIT), Fisher (MIT), fish (GPL-2.0), zsh, nushell (MIT),
+  powerlevel10k (MIT), omni.cpp (MIT, Homebrew or its release archive), shimmy (Apache-2.0,
+  release binary checked against its SHA256SUMS), llama-cpp-python (MIT) and the other Extras run
+  their own installers or come from your package manager. The Gogh theme Extra downloads one colour
+  scheme from Gogh-Co/Gogh (MIT or Apache-2.0) and converts it to a theme file. Glyphium includes none of
   their code; it shows the command and types it into your shell when you press Enter.
 
 Lists used:

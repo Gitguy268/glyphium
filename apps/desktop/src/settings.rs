@@ -18,9 +18,10 @@ pub enum Row {
     OptionAsMeta,
     CopyOnSelect,
     Shell,
+    Engine,
 }
 
-pub const ROWS: [Row; 12] = [Row::Theme, Row::Font, Row::Size, Row::LineHeight, Row::Opacity, Row::Blur, Row::Padding, Row::Cursor, Row::Blink, Row::OptionAsMeta, Row::CopyOnSelect, Row::Shell];
+pub const ROWS: [Row; 13] = [Row::Theme, Row::Font, Row::Size, Row::LineHeight, Row::Opacity, Row::Blur, Row::Padding, Row::Cursor, Row::Blink, Row::OptionAsMeta, Row::CopyOnSelect, Row::Shell, Row::Engine];
 
 impl Row {
     pub fn label(self) -> &'static str {
@@ -37,6 +38,7 @@ impl Row {
             Row::OptionAsMeta => "Option as Meta",
             Row::CopyOnSelect => "Copy on select",
             Row::Shell => "Shell for new tabs",
+            Row::Engine => "Assistant engine",
         }
     }
 
@@ -55,6 +57,7 @@ impl Row {
             Row::OptionAsMeta => "option_as_meta",
             Row::CopyOnSelect => "copy_on_select",
             Row::Shell => "shell",
+            Row::Engine => "assist_engine",
         }
     }
 }
@@ -156,6 +159,7 @@ impl Settings {
                 let next = cycle(&self.shells, &d.shell.clone().unwrap_or_default(), dir);
                 d.shell = (!next.is_empty()).then_some(next);
             }
+            Row::Engine => d.assist_engine = cycle(&crate::assist_engine::ENGINES, &d.assist_engine, dir),
         }
     }
 
@@ -181,6 +185,11 @@ impl Settings {
             Row::OptionAsMeta => on_off(d.option_as_meta).into(),
             Row::CopyOnSelect => on_off(d.copy_on_select).into(),
             Row::Shell => d.shell.clone().unwrap_or_else(|| "Login shell".into()),
+            Row::Engine => {
+                let e = d.assist_engine;
+                let missing = e != crate::assist_engine::Engine::Builtin && crate::assist_engine::find(e).is_none();
+                if missing { format!("{} (not installed)", e.label()) } else { e.label().into() }
+            }
         }
     }
 
@@ -202,6 +211,7 @@ impl Settings {
                 Row::OptionAsMeta => (d.option_as_meta != o.option_as_meta).then(|| d.option_as_meta.to_string()),
                 Row::CopyOnSelect => (d.copy_on_select != o.copy_on_select).then(|| d.copy_on_select.to_string()),
                 Row::Shell => (d.shell != o.shell).then(|| d.shell.clone().unwrap_or_default()),
+                Row::Engine => (d.assist_engine != o.assist_engine).then(|| d.assist_engine.id().to_string()),
             };
             if let Some(v) = value {
                 out.push((row.key(), v));
@@ -225,7 +235,7 @@ mod tests {
     fn rows_wrap() {
         let mut s = settings();
         s.move_row(-1);
-        assert_eq!(s.current(), Row::Shell);
+        assert_eq!(s.current(), Row::Engine);
         s.move_row(1);
         assert_eq!(s.current(), Row::Theme);
     }
