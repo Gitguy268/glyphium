@@ -39,6 +39,8 @@ pub struct Assistant {
     engine_worker: Option<Sender<Job>>,
     engine_pid: Pid,
     engine: Engine,
+    /// For engines with their own models: which one.
+    engine_model: String,
     downloading: bool,
     stub: Option<String>,
 }
@@ -60,16 +62,18 @@ impl Assistant {
             engine_worker: None,
             engine_pid: Pid::default(),
             engine: Engine::Builtin,
+            engine_model: String::new(),
             downloading: false,
             stub: std::env::var("GLYPHIUM_ASSIST_STUB").ok(),
         }
     }
 
     /// Which engine answers: the built-in llama.cpp, omni, shimmy or the Python engine.
-    pub fn set_engine(&mut self, engine: Engine) {
-        if engine != self.engine {
+    pub fn set_engine(&mut self, engine: Engine, own_model: &str) {
+        if engine != self.engine || own_model != self.engine_model {
             self.shutdown();
             self.engine = engine;
+            self.engine_model = own_model.to_string();
         }
     }
 
@@ -81,9 +85,10 @@ impl Assistant {
         }
     }
 
-    /// True when the model can answer now: downloaded in full (or stubbed).
+    /// True when the model can answer now: downloaded in full (or stubbed, or not needed).
     pub fn ready(&self, m: &ModelInfo) -> bool {
-        self.stub.is_some() || model_path(m).and_then(|p| std::fs::metadata(p).ok()).is_some_and(|md| md.len() == m.size)
+        // Strata, exo and ktransformers bring their own models, so nothing has to be downloaded.
+        self.stub.is_some() || self.engine.own_models() || model_path(m).and_then(|p| std::fs::metadata(p).ok()).is_some_and(|md| md.len() == m.size)
     }
 
     pub fn downloading(&self) -> bool {
@@ -133,11 +138,11 @@ impl Assistant {
             None => job,
         };
         let (tx, rx) = channel::<Job>();
-        let (notify, engine, pid) = (self.notify.clone(), self.engine, self.engine_pid.clone());
+        let (notify, engine, pid, own_model) = (self.notify.clone(), self.engine, self.engine_pid.clone(), self.engine_model.clone());
         let spawned = thread::Builder::new().name("glyphium-engine".into()).spawn(move || {
             let mut server = None;
             for job in rx {
-                let reply = assist_engine::ensure(&mut server, engine, &job.path).and_then(|s| {
+                let reply = assist_engine::ensure(&mut server, engine, &job.path, &own_model).and_then(|s| {
                     if let Ok(mut p) = pid.lock() {
                         *p = Some(s.pid());
                     }

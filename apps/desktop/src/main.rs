@@ -305,7 +305,7 @@ impl App {
                 let _ = proxy.lock().map(|p| p.send_event(UserEvent::Assist(e)));
             })
         };
-        assistant.set_engine(config.assist_engine);
+        assistant.set_engine(config.assist_engine, &config.assist_engine_model);
         let shell_dir = config::dir().and_then(|d| shell_integration::install(&d.join("shell")));
         Self {
             assistant,
@@ -880,7 +880,7 @@ impl App {
     /// Makes `new` the config in force, changing only what differs: fonts, cursor, window
     /// blur, padding, Option key, colours.
     fn apply_config(&mut self, new: config::Config) {
-        self.assistant.set_engine(new.assist_engine);
+        self.assistant.set_engine(new.assist_engine, &new.assist_engine_model);
         let old = std::mem::replace(&mut self.config, new);
         if (old.font_pt, &old.font_family, old.line_height) != (self.config.font_pt, &self.config.font_family, self.config.line_height) {
             let scale = self.window().scale_factor() as f32;

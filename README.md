@@ -133,6 +133,13 @@ The model can also run on another engine, chosen with the **Assistant engine** r
 | `omni` | [omni.cpp](https://github.com/Gitguy268/omni.cpp)'s `omni serve`; MLX on Apple silicon | omni |
 | `shimmy` | [shimmy](https://github.com/Michael-A-Kuykendall/shimmy) (Rust) | shimmy |
 | `python` | llama-cpp-python, in a Python env in the settings folder | Python engine |
+| `colibri` | [colibri](https://github.com/JustVugg/colibri) 2.4.0, made for very large MoE models streamed from disk; needs Python 3.10+ and, on a Mac, `brew install libomp` | colibri |
+| `mistralrs` | [mistral.rs](https://github.com/EricLBuehler/mistral.rs) 0.9.5 (Rust) | mistral.rs |
+| `strata` | [Strata](https://github.com/Niko1221/Strata) with one of its own Qwen packs (tens of GB); Glyphium starts it if it isn't serving on port 8080 | Strata (its own installer) |
+| `exo` | [exo](https://github.com/exo-explore/exo) with one of its own models; Glyphium connects to the exo app on port 52415 | start the exo app yourself |
+| `kt` | [ktransformers](https://github.com/kvcache-ai/ktransformers) with one of its own models (Linux + NVIDIA), on port 30000 | its own setup |
+
+The colibri and mistral.rs installers check the download against a sha256 written into Glyphium, and every engine Glyphium starts listens on 127.0.0.1 only. Strata, exo and ktransformers don't use the downloaded model: set `assist_engine_model` to one of their own model ids, and if it's wrong the assistant lists the ones they have.
 
 Built with `--features assist-omni` (and `OMNI_LIB_DIR` pointing at a `libomni` built with `-DOMNI_SHARED=ON`), the `omni` engine runs inside the app through omni.cpp's Rust binding instead.
 
@@ -261,13 +268,13 @@ GLYPHIUM_TEST_MODEL=~/.config/glyphium/models/qwen2.5-coder-0.5b-bash-gguf.gguf 
   cargo test --release -p glyphium real_model -- --ignored --nocapture
 ```
 
-The other engines have their own check. It asks each installed one (omni, shimmy, the Python engine) for a command with the same file:
+The other engines have their own check. It asks each installed one (omni, shimmy, the Python engine, colibri, mistral.rs) for a command with the same file:
 
 ```sh
 GLYPHIUM_TEST_ENGINE_MODEL=path/to/model.gguf cargo test --release -p glyphium engines_answer -- --ignored --nocapture
 ```
 
-CI runs the first line and clippy on macOS for every push and pull request. The `assist-omni` build and the engines need software CI doesn't install, so they were checked by hand: all three engines answered with Qwen3 0.6B, omni both as `omni serve` and in-process, and nushell 0.117's hook sent the not-found signal in an interactive session.
+CI runs the first line and clippy on macOS for every push and pull request. The `assist-omni` build and the engines need software CI doesn't install, so they were checked by hand: all three engines answered with Qwen3 0.6B, omni both as `omni serve` and in-process; colibri and mistral.rs, installed with their Extras scripts, answered with Qwen3 0.6B too (Strata, exo and ktransformers only against a fake server); and nushell 0.117's hook sent the not-found signal in an interactive session.
 
 ## Licence
 
