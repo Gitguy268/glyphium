@@ -1,12 +1,15 @@
 """A small OpenAI-style server for running models from Python. Shared by LvW-harness, usb-llms and
 glyphium (keep the copies identical; tests check it).
 
-  python pyengine.py --port 7888 --model model.gguf [--backend llama-cpp|omni] [--ctx 8192]
+  python pyengine.py --port 7888 --model model.gguf [--backend llama-cpp|omni|airllm] [--ctx 8192]
                      [--whisper <faster-whisper model folder or name>]
 
 Backends:
   llama-cpp  llama-cpp-python (MIT) runs the GGUF.
   omni       omni.cpp's Python binding (omni_cpp); needs libomni (OMNI_LIB or an omni install).
+  airllm     AirLLM (Apache-2.0) runs a Hugging Face folder (safetensors) one layer at a time, so
+             models bigger than memory fit; it prefetches the next layer while one runs. On macOS
+             it uses MLX and takes Llama-style models only. --model is the folder.
 Speech to text, when --whisper is given: faster-whisper (MIT), loaded on the first request.
 
 Endpoints: GET /health, GET /v1/models, POST /v1/chat/completions (stream or not),
@@ -45,6 +48,33 @@ def load_chat():
                 if e.status == "cancelled":  # the client went away
                     return ""
                 raise
+    elif ARGS.backend == "airllm":
+        from airllm import AutoModel
+
+        model = AutoModel.from_pretrained(ARGS.model, max_seq_len=ARGS.ctx, prefetching=True)
+        tok = model.tokenizer
+
+        def chat(messages, max_tokens, temperature, stream_cb):
+            if tok.chat_template:
+                prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            else:
+                prompt = "".join(f"{m['role']}: {m['content']}\n" for m in messages) + "assistant: "
+            ids = tok(prompt, return_tensors="np")["input_ids"]
+            if sys.platform == "darwin":  # AirLLM's MLX model returns the decoded text
+                text = model.generate(ids, temperature=temperature, max_new_tokens=max_tokens)
+            else:
+                import torch
+
+                out = model.generate(torch.tensor(ids).to(model.running_device), max_new_tokens=max_tokens,
+                                     do_sample=temperature > 0, temperature=temperature or None)
+                text = tok.decode(out[0][ids.shape[1]:])
+            # The MLX path doesn't stop at end of turn; cut there. AirLLM can't stream, so the
+            # answer arrives as one piece.
+            for stop in {tok.eos_token, "<|im_end|>", "<|eot_id|>", "<|endoftext|>"} - {None}:
+                text = text.split(stop)[0]
+            if stream_cb and text:
+                stream_cb(text)
+            return text
     else:
         from llama_cpp import Llama
 
@@ -282,7 +312,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=7888)
     ap.add_argument("--model", default="")
-    ap.add_argument("--backend", choices=["llama-cpp", "omni"], default="llama-cpp")
+    ap.add_argument("--backend", choices=["llama-cpp", "omni", "airllm"], default="llama-cpp")
     ap.add_argument("--ctx", type=int, default=8192)
     ap.add_argument("--whisper", default="")
     ARGS = ap.parse_args()

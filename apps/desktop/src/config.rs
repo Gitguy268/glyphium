@@ -61,8 +61,11 @@ pub struct Config {
     pub assist_hook: bool,
     /// Which model the assistant downloads and runs (an id from `assist::MODELS`).
     pub assist_model: String,
-    /// What runs that model: the built-in llama.cpp, omni, shimmy or python.
+    /// What runs that model: the built-in llama.cpp, omni, shimmy, python, colibri or mistralrs;
+    /// or strata, exo or kt, which run their own models.
     pub assist_engine: crate::assist_engine::Engine,
+    /// For strata, exo and kt: the id of one of their own models.
+    pub assist_engine_model: String,
 }
 
 impl Default for Config {
@@ -90,6 +93,7 @@ impl Default for Config {
             assist_hook: true,
             assist_model: crate::assist::MODELS[0].id.into(),
             assist_engine: crate::assist_engine::Engine::Builtin,
+            assist_engine_model: String::new(),
         }
     }
 }
@@ -153,7 +157,9 @@ pub const TEMPLATE: &str = r##"# Glyphium settings. Edit and switch back to the 
 # shell = zsh                         # for new tabs: zsh, bash, fish or a path; unset is your login shell
 # assist_hook = true                  # when zsh or fish can't find a command, offer a fix
 # assist_model = nl2bash              # nl2bash, qwen-coder or k2-system1 (downloaded on first use)
-# assist_engine = builtin             # builtin (llama.cpp), omni, shimmy or python (Extras › Engines installs them)
+# assist_engine = builtin             # builtin (llama.cpp), omni, shimmy, python, colibri, mistralrs (Extras › Engines installs them),
+#                                     # or strata, exo, kt, which run their own models:
+# assist_engine_model =               # the id of one of those models (the assistant lists them if this is wrong)
 "##;
 
 /// The file to read: `--config`, then `GLYPHIUM_CONFIG`, then `config.toml` in [`dir`].
@@ -247,6 +253,10 @@ pub fn parse(text: &str, theme_exists: &dyn Fn(&str) -> bool) -> (Config, Vec<St
             "assist_hook" => parse_bool(value).map(|v| config.assist_hook = v).is_some(),
             "assist_model" => crate::assist::MODELS.iter().find(|m| m.id == value).map(|m| config.assist_model = m.id.into()).is_some(),
             "assist_engine" => crate::assist_engine::Engine::parse(value).map(|e| config.assist_engine = e).is_some(),
+            "assist_engine_model" => {
+                config.assist_engine_model = value.to_string();
+                true
+            }
             _ => {
                 // Colour keys are checked against a scratch theme, then kept as text.
                 let mut scratch = Theme::by_name("glass-dark").unwrap();
@@ -401,6 +411,7 @@ mod tests {
                 assist_hook: false,
                 assist_model: "k2-system1".into(),
                 assist_engine: crate::assist_engine::Engine::Omni,
+                assist_engine_model: String::new(),
             }
         );
         assert_eq!(parse("assist_model = gpt9", &builtin).1.len(), 1, "unknown models warn");

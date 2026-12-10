@@ -79,7 +79,10 @@ Downloaded only when you ask the assistant and confirm (not bundled or redistrib
 Installed only if you choose them in Extras or the assistant and confirm the command:
   Homebrew, oh-my-fish (MIT), oh-my-zsh (MIT), Fisher (MIT), fish (GPL-2.0), zsh, nushell (MIT),
   powerlevel10k (MIT), omni.cpp (MIT, Homebrew or its release archive), shimmy (Apache-2.0,
-  release binary checked against its SHA256SUMS), llama-cpp-python (MIT) and the other Extras run
+  release binary checked against its SHA256SUMS), colibri (Apache-2.0) and mistral.rs (MIT)
+  (release archives checked against sha256 sums pinned in Glyphium), Strata (MIT, its own
+  installer), exo and ktransformers (Apache-2.0, started by you; Glyphium only connects),
+  llama-cpp-python (MIT) and the other Extras run
   their own installers or come from your package manager. The Gogh theme Extra downloads one colour
   scheme from Gogh-Co/Gogh (MIT or Apache-2.0) and converts it to a theme file. Glyphium includes none of
   their code; it shows the command and types it into your shell when you press Enter.
