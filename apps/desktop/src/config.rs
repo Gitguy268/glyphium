@@ -58,6 +58,7 @@ pub struct Config {
     /// Shell for new tabs, a name (`zsh`, `fish`) or a path; `None` is the login shell.
     pub shell: Option<String>,
     /// Offer a fix when zsh or fish can't find a command.
+    pub nextcmd: bool,
     pub assist_hook: bool,
     /// Which model the assistant downloads and runs (an id from `assist::MODELS`).
     pub assist_model: String,
@@ -90,6 +91,7 @@ impl Default for Config {
             confirm_paste: true,
             scrollback: 10_000,
             shell: None,
+            nextcmd: true,
             assist_hook: true,
             assist_model: crate::assist::MODELS[0].id.into(),
             assist_engine: crate::assist_engine::Engine::Builtin,
@@ -155,6 +157,7 @@ pub const TEMPLATE: &str = r##"# Glyphium settings. Edit and switch back to the 
 
 # Shell and assistant
 # shell = zsh                         # for new tabs: zsh, bash, fish or a path; unset is your login shell
+# nextcmd = true                      # local ghost text, requires models/nextcmd.gguf and zsh
 # assist_hook = true                  # when zsh or fish can't find a command, offer a fix
 # assist_model = nl2bash              # nl2bash, qwen-coder or k2-system1 (downloaded on first use)
 # assist_engine = builtin             # builtin (llama.cpp), omni, shimmy, python, colibri, mistralrs (Extras › Engines installs them),
@@ -250,6 +253,7 @@ pub fn parse(text: &str, theme_exists: &dyn Fn(&str) -> bool) -> (Config, Vec<St
                 config.shell = (!value.is_empty()).then(|| value.to_string());
                 true
             }
+            "nextcmd" => parse_bool(value).map(|v| config.nextcmd = v).is_some(),
             "assist_hook" => parse_bool(value).map(|v| config.assist_hook = v).is_some(),
             "assist_model" => crate::assist::MODELS.iter().find(|m| m.id == value).map(|m| config.assist_model = m.id.into()).is_some(),
             "assist_engine" => crate::assist_engine::Engine::parse(value).map(|e| config.assist_engine = e).is_some(),
@@ -408,6 +412,7 @@ mod tests {
                 confirm_paste: false,
                 scrollback: 500,
                 shell: Some("fish".into()),
+                nextcmd: true,
                 assist_hook: false,
                 assist_model: "k2-system1".into(),
                 assist_engine: crate::assist_engine::Engine::Omni,

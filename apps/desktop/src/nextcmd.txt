@@ -1,0 +1,223 @@
+brew doctor
+brew info jq
+brew install jq
+brew outdated
+brew update
+bun install
+bun run build
+bun run dev
+bun test
+bun test --help
+cargo build
+cargo check
+cargo clippy
+cargo fmt --check
+cargo run
+cargo test
+cd
+cd -
+cd .
+cd ..
+cd ../
+cd ../..
+cd ./
+cd ./root
+cd /
+cd //
+cd /etc
+cd /home
+cd /home/
+cd /home/kali
+cd /kali
+cd /kali/
+cd /root
+cd /root/
+cd /share
+cd /tmp
+cd /usr
+cd /usr/share
+cd /usr/share/
+cd /var/log
+cd /var/log/
+cd Desktop
+cd Desktop/
+cd Documents
+cd Documents/
+cd Downloads
+cd Downloads/
+cd bin
+cd client
+cd etc
+cd etc/
+cd home
+cd home/
+cd kali
+cd local
+cd opt
+cd personal
+cd personal/
+cd root
+cd root/
+cd services
+cd share
+cd share/
+cd src
+cd tmp
+cd tmp/
+cd user
+cd user/
+cd usr
+cd usr/
+cd usr/share/
+cd work
+clear
+date -u -Iseconds
+df
+df -BG
+df -P
+df -Ph
+df -h
+df -i
+df -ih
+df -k
+docker build -t myimage .
+docker compose logs
+docker compose ps
+docker compose up -d
+docker images
+docker logs api
+docker logs web
+docker ps -a
+docker-compose ps
+du -a
+du -sb
+ffmpeg -i clip.mov out.mp4
+ffprobe clip.mov
+ffprobe out.mp4
+git add README.md
+git branch
+git checkout develop
+git checkout feature-branch
+git checkout feature-x
+git checkout fix-bug
+git checkout main
+git diff
+git diff --cached
+git diff --stat
+git log
+git log --oneline -5
+git pull --ff-only
+git status
+git switch main
+go build ./...
+go mod download
+go test -v
+go test ./...
+go vet ./...
+help
+id
+jq --version
+kubectl get deployments
+kubectl get pods
+kubectl logs api
+kubectl logs deployment/api
+ls
+ls -A
+ls -L /root
+ls -R
+ls -R .
+ls -a
+ls -a -R
+ls -a Documents/
+ls -al
+ls -all
+ls -alt
+ls -b
+ls -hlA
+ls -hlA /tmp
+ls -l
+ls -l -a
+ls -l /root/
+ls -lA
+ls -lA ../
+ls -lA ../../
+ls -lA ../../../
+ls -lR
+ls -lRa
+ls -la
+ls -la /home
+ls -la /root/
+ls -la Desktop
+ls -la Desktop/
+ls -la Documents
+ls -la Documents/
+ls -la Downloads/
+ls -la personal/
+ls -laR .
+ls -lah
+ls -lar
+ls -lb
+ls -lw
+ls -lwx
+ls -m
+ls /
+ls /Downloads
+ls /home
+ls /home/
+ls /home/kali
+ls /local
+ls /root
+ls /root/
+ls /usr/share
+ls Documents/
+ls Documents/ -laR
+ls Downloads
+ls Downloads/
+ls home
+ls lib
+ls media
+ls opt
+ls personal
+ls personal/
+ls root/Downloads
+npm install
+npm run build
+npm run dev
+npm run lint
+npm test
+pip list
+ps -ef
+pwd
+pwd -P
+pytest
+python -m pip install pytest
+python -m pytest
+python -m pytest -x
+ssh -G dev
+ssh dev
+ssh myserver
+ssh staging
+tree
+tree -Csu
+tree -D
+tree -af
+tree -d
+tree -fi
+tree -p
+tree -p -d
+tree -p -u -g -f
+tree -p -u -g -f -i
+tree -s
+uname -a
+uname -i
+uname -m
+uname -n
+uname -o
+uname -r
+uname -s -r -v
+uname -srvm
+uv run pytest
+uv run pytest -x
+uv run ruff check
+uv sync
+whoami

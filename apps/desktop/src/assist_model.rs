@@ -230,15 +230,25 @@ fn download(m: &ModelInfo, part: &std::path::Path, path: &std::path::Path, notif
 }
 
 #[cfg(feature = "assist-model")]
+pub fn backend() -> Result<&'static llama_cpp_2::llama_backend::LlamaBackend, &'static str> {
+    use llama_cpp_2::llama_backend::LlamaBackend;
+    static BACKEND: std::sync::OnceLock<Result<LlamaBackend, String>> = std::sync::OnceLock::new();
+    BACKEND.get_or_init(|| {
+        let mut b = LlamaBackend::init().map_err(|e| e.to_string())?;
+        b.void_logs();
+        Ok(b)
+    }).as_ref().map_err(String::as_str)
+}
+
+#[cfg(feature = "assist-model")]
 fn worker(rx: std::sync::mpsc::Receiver<Job>, notify: Notify) {
     use llama_cpp_2::context::params::LlamaContextParams;
-    use llama_cpp_2::llama_backend::LlamaBackend;
     use llama_cpp_2::llama_batch::LlamaBatch;
     use llama_cpp_2::model::params::LlamaModelParams;
     use llama_cpp_2::model::{LlamaChatMessage, LlamaModel};
     use llama_cpp_2::sampling::LlamaSampler;
 
-    let mut backend = match LlamaBackend::init() {
+    let backend = match backend() {
         Ok(b) => b,
         Err(e) => {
             for job in rx {
@@ -247,7 +257,7 @@ fn worker(rx: std::sync::mpsc::Receiver<Job>, notify: Notify) {
             return;
         }
     };
-    backend.void_logs();
+
     let mut loaded: Option<(PathBuf, LlamaModel)> = None;
     for job in rx {
         let reply = (|| -> Result<String, String> {
@@ -256,13 +266,13 @@ fn worker(rx: std::sync::mpsc::Receiver<Job>, notify: Notify) {
                 // CPU only: a 0.5B model answers in well under a second, and Metal's shader
                 // compile would add seconds to the first question.
                 let params = LlamaModelParams::default().with_n_gpu_layers(0);
-                let model = LlamaModel::load_from_file(&backend, &job.path, &params).map_err(|e| format!("can't load the model: {e}"))?;
+                let model = LlamaModel::load_from_file(backend, &job.path, &params).map_err(|e| format!("can't load the model: {e}"))?;
                 loaded = Some((job.path.clone(), model));
             }
             let model = &loaded.as_ref().unwrap().1;
             let threads = thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32;
             let ctx_params = LlamaContextParams::default().with_n_ctx(std::num::NonZeroU32::new(1024)).with_n_threads(threads).with_n_threads_batch(threads);
-            let mut ctx = model.new_context(&backend, ctx_params).map_err(|e| e.to_string())?;
+            let mut ctx = model.new_context(backend, ctx_params).map_err(|e| e.to_string())?;
             let template = model.chat_template(None).map_err(|e| e.to_string())?;
             let chat: Vec<LlamaChatMessage> = job.messages.iter().filter_map(|(role, content)| LlamaChatMessage::new(role.to_string(), content.clone()).ok()).collect();
             let prompt = model.apply_chat_template(&template, &chat, true).map_err(|e| e.to_string())?;
