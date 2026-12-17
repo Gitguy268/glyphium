@@ -109,6 +109,12 @@ Limits:
 
 <p align="center"><img src="docs/images/queue.webp" alt="The queue popover under the Queue button, with two commands waiting" width="800"></p>
 
+### NextCmd ghost text
+
+Download [nextcmd.gguf](https://huggingface.co/Lucasgitguy-co/LvW-NextCmd/resolve/main/nextcmd.gguf) to `~/.config/glyphium/models/nextcmd.gguf` and restart Glyphium. This requires the built-in model feature, zsh and the shell hook. Set `nextcmd = false` in config.toml to turn it off.
+
+At a fresh prompt, Right Arrow inserts the dim suffix for editing. Escape dismisses it. Acceptance never sends Enter. The model ranks a fixed list of reviewed commands locally. Suggestions stop after unsupported edits, and existing shell suggestions take precedence. This experimental model missed its next-command improvement target.
+
 ### Ask for a command
 
 <p align="center"><img src="docs/images/ask-demo.webp" alt="A mistyped git command fixed after zsh can't find it, then a plain-English request answered by the model" width="800"></p>

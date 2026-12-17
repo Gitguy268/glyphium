@@ -12,6 +12,7 @@ mod config;
 mod layout;
 #[cfg(target_os = "macos")]
 mod menu;
+mod nextcmd;
 mod queue;
 mod script;
 mod settings;
@@ -63,6 +64,7 @@ struct Pane {
     /// Commands to type once the shell is back at its prompt.
     queue: CommandQueue,
     /// Finds the shell's "command not found" reports in the output.
+    line: nextcmd::Line,
     osc: assist::OscScanner,
 }
 
@@ -178,6 +180,7 @@ pub enum UserEvent {
     Wake,
     Menu(String),
     Assist(assist_model::Event),
+    Ghost(PaneId, u64, String),
 }
 
 /// Menu item ids (`action:ID`) and what they do. Scripts send the same ids.
@@ -276,6 +279,7 @@ struct App {
     script_at: Instant,
     report: Option<script::Report>,
     exit_code: i32,
+    nextcmd: Option<std::sync::mpsc::Sender<nextcmd::Job>>,
     assistant: assist_model::Assistant,
     /// Numbers questions to the model, so a late answer to a closed popover is dropped.
     ask_seq: u64,
@@ -307,7 +311,14 @@ impl App {
         };
         assistant.set_engine(config.assist_engine, &config.assist_engine_model);
         let shell_dir = config::dir().and_then(|d| shell_integration::install(&d.join("shell")));
+        let nextcmd = assist_model::models_dir().filter(|_| config.nextcmd).and_then(|dir| {
+            let proxy = proxy.clone();
+            nextcmd::start(dir.join("nextcmd.gguf"), move |id, seq, text| {
+                let _ = proxy.send_event(UserEvent::Ghost(id, seq, text));
+            })
+        });
         Self {
+            nextcmd,
             assistant,
             ask_seq: 0,
             system: assist::System::detect(),
@@ -467,6 +478,7 @@ impl App {
             exited: false,
             scroll_accum: 0.0,
             queue: CommandQueue::default(),
+            line: nextcmd::Line::default(),
             osc: assist::OscScanner::default(),
         };
         self.panes.insert(id, pane);
@@ -488,6 +500,9 @@ impl App {
             && let Some(dir) = &self.shell_dir
         {
             let program = p.command.clone().unwrap_or_else(glyphium_session_host::default_shell);
+            if self.config.nextcmd && self.nextcmd.is_some() && shell_integration::shell_name(&program) == "zsh" {
+                p.env.insert("GLYPHIUM_NEXTCMD".into(), "1".into());
+            }
             shell_integration::apply(&mut p, &program, dir, &|k| std::env::var(k).ok());
         }
         p
@@ -632,7 +647,14 @@ impl App {
             self.close_pane(id);
         }
         for (id, line) in hooks {
-            self.hook_reported(id, line);
+            if let Some(data) = line.strip_prefix('\0') {
+                if self.config.nextcmd && self.nextcmd.is_some() && let Some(pane) = self.panes.get_mut(&id) && pane.session.shell_idle() == Some(true) {
+                    pane.line.prompt(data);
+                    pane.line.request(id, &self.nextcmd);
+                }
+            } else {
+                self.hook_reported(id, line);
+            }
             changed = true;
         }
         changed |= self.poll_queues();
@@ -810,6 +832,7 @@ impl App {
             return;
         }
         let Some(pane) = self.panes.get_mut(&id) else { return };
+        pane.line.invalidate();
         pane.queue.push(command.to_string());
         self.poll_queues();
         self.next_queue_poll = Instant::now() + queue::POLL;
@@ -1309,12 +1332,14 @@ impl App {
     }
 
     /// Updates cursor look and preedit text on top of the terminal's own frame.
-    fn decorate(frame: &mut Frame, focused: bool, blink_on: bool, preedit: &str) -> Option<usize> {
+    fn decorate(frame: &mut Frame, focused: bool, blink_on: bool, preedit: &str, ghost: &str) -> Option<usize> {
         if !focused {
             frame.cursor.style = CursorStyle::BlockHollow;
         } else if frame.cursor.blinking && !blink_on {
             frame.cursor.visible = false;
         }
+        let suggesting = preedit.is_empty();
+        let preedit = if suggesting { ghost } else { preedit };
         if !focused || preedit.is_empty() {
             return None;
         }
@@ -1323,6 +1348,9 @@ impl App {
         let fg = frame.foreground;
         let row = frame.rows.get_mut(y as usize)?;
         let mut col = x as usize;
+        if suggesting && (col + preedit.len() > row.cells.len() || row.cells[col..].iter().any(|c| !c.text.trim().is_empty())) {
+            return None;
+        }
         for ch in preedit.chars() {
             let wide = ch as u32 >= 0x1100;
             if col >= row.cells.len() {
@@ -1331,7 +1359,7 @@ impl App {
             row.cells[col].text = ch.to_string();
             row.cells[col].width = if wide { 2 } else { 1 };
             row.cells[col].fg = fg;
-            row.cells[col].attrs = attrs::UNDERLINE;
+            row.cells[col].attrs = if suggesting { attrs::FAINT } else { attrs::UNDERLINE };
             if wide && col + 1 < row.cells.len() {
                 row.cells[col + 1].text.clear();
                 row.cells[col + 1].width = 0;
@@ -1350,7 +1378,19 @@ impl App {
             let Some(pane) = self.panes.get_mut(id) else { continue };
             pane.term.update_frame(&mut pane.frame);
             let is_focused = *id == focused && self.focused_window;
-            let preedit_row = Self::decorate(&mut pane.frame, is_focused, self.blink_on, &self.preedit);
+            let prefix_visible = || pane.frame.cursor.pos.is_some_and(|(x, y)| {
+                let x = x as usize;
+                let prefix = &pane.line.prefix;
+                let row = &pane.frame.rows[y as usize].cells;
+                x >= prefix.len() && x <= row.len() && row[x-prefix.len()..x].iter().zip(prefix.bytes()).all(|(cell, b)| {
+                    cell.text.as_bytes() == [b] || (b == b' ' && cell.text.is_empty())
+                })
+            });
+            let ghost = if self.config.nextcmd && self.prompt.is_none() && self.settings.is_none() && !self.cheatsheet && !pane.line.ghost.is_empty() && prefix_visible() && pane.session.shell_idle() == Some(true) {
+                pane.line.ghost.as_str()
+            } else { "" };
+            let preedit_row = Self::decorate(&mut pane.frame, is_focused, self.blink_on, &self.preedit, ghost);
+            pane.line.shown = self.preedit.is_empty() && preedit_row.is_some();
             let changed = gpu.renderer.update(&mut pane.view, &pane.frame);
             self.force_redraw |= changed;
             if let Some(y) = preedit_row {
@@ -1686,6 +1726,7 @@ impl App {
         }
         let Some(pane) = self.focused_pane() else { return };
         pane.term.scroll_to_bottom();
+        pane.line.invalidate();
         let bytes = pane.term.encode_paste(&text);
         pane.session.write(bytes);
         self.request_redraw();
@@ -1711,8 +1752,18 @@ impl App {
 
     /// A key on its way to the program in the focused pane.
     fn send_key(&mut self, input: &KeyInput) {
-        let Some(pane) = self.focused_pane() else { return };
-        let bytes = pane.term.encode_key(input);
+        let Some(id) = self.tabs.get(self.active).map(|tab| tab.focused) else { return };
+        let Some(pane) = self.panes.get_mut(&id) else { return };
+        let mut bytes = pane.term.encode_key(input);
+        if !bytes.is_empty() && self.nextcmd.is_some() {
+            if self.config.nextcmd && self.preedit.is_empty() && pane.session.shell_idle() == Some(true) {
+                pane.line.edit(&mut bytes);
+                pane.line.request(id, &self.nextcmd);
+                if bytes.is_empty() { self.request_redraw(); return; }
+            } else {
+                pane.line.invalidate();
+            }
+        }
         if !bytes.is_empty() {
             pane.term.clear_selection();
             pane.term.scroll_to_bottom();
@@ -2257,6 +2308,13 @@ impl ApplicationHandler<UserEvent> for App {
         let event = match event {
             UserEvent::Menu(id) => return self.menu_command(&id, event_loop),
             UserEvent::Assist(e) => return self.assist_event(e),
+            UserEvent::Ghost(id, seq, text) => {
+                if let Some(pane) = self.panes.get_mut(&id) && pane.line.generation == seq {
+                    pane.line.ghost = text;
+                    self.request_redraw();
+                }
+                return;
+            }
             other => other,
         };
         let _ = event;
@@ -2394,6 +2452,7 @@ impl ApplicationHandler<UserEvent> for App {
                         p.text.extend(text.chars().filter(|c| !c.is_control()));
                     } else if let Some(pane) = self.focused_pane() {
                         pane.term.scroll_to_bottom();
+                        pane.line.invalidate();
                         pane.session.write(text.into_bytes());
                     }
                     self.request_redraw();

@@ -87,7 +87,8 @@ jobs:
     timeout-minutes: 30
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
-      options: --privileged
+      # Keep SDK updates on one writable filesystem so OSTree can create hard links.
+      options: --privileged --mount type=volume,target=/var/lib/flatpak
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
