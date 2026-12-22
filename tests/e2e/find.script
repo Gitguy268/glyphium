@@ -1,0 +1,53 @@
+# Find in the scrollback: count, highlights, older and newer matches, and what closes the bar.
+wait 800
+type PS1='$ '; clear\r
+wait 200
+type seq 1 3000; clear() { :; }\r
+wait 800
+expect-not-screen 1234
+menu action:find
+expect-find 
+find-type 123
+expect-find 1 of 13
+screenshot find.png
+# Newest first, so older goes up: 2123, 1239, 1238 …
+expect-selection 123
+find-key Older
+expect-find 2 of 13
+find-type 4
+expect-find 1 of 1
+expect-screen 1234
+expect-not-screen 3000
+find-type x
+expect-find No matches
+find-key Backspace
+expect-find 1 of 1
+# Closing keeps the match selected, to copy.
+find-key Escape
+expect-find closed
+expect-selection 1234
+# Typing goes to the shell again.
+type echo back-$((1+1))\r
+wait 300
+expect-screen back-2
+menu action:find
+# 1900 in the numbers, 3 in the commands typed above.
+find-type 1
+expect-find 1 of 1903
+find-key Newer
+find-key Newer
+expect-find 1902 of 1903
+screenshot find-many.png
+find-key Escape
+# Another pane or tab closes the bar.
+menu action:find
+find-type 77
+new-tab
+wait 500
+expect-find closed
+menu action:find
+menu action:queue
+expect-find closed
+expect-prompt open
+prompt-key Escape
+quit

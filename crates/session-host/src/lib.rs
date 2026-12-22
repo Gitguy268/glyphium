@@ -186,6 +186,52 @@ impl Session {
         }
     }
 
+    /// Name of the program in the foreground, such as `vim`; `None` where it cannot be read.
+    pub fn foreground_name(&self) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        {
+            let leader = self.master.lock().unwrap().process_group_leader()?;
+            let mut name = [0u8; 64];
+            // SAFETY: the kernel writes at most the given length into `name`.
+            let n = unsafe { libc::proc_name(leader, name.as_mut_ptr().cast(), name.len() as u32) };
+            (n > 0).then(|| String::from_utf8_lossy(&name[..n as usize]).into_owned())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let leader = self.master.lock().unwrap().process_group_leader()?;
+            Some(std::fs::read_to_string(format!("/proc/{leader}/comm")).ok()?.trim().to_string())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            None
+        }
+    }
+
+    /// The folder the program is in now, so a new tab can start there. `None` where this cannot
+    /// be read (Windows, or the program has gone).
+    pub fn cwd(&self) -> Option<PathBuf> {
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+            let size = size_of_val(&info) as libc::c_int;
+            // SAFETY: the kernel writes at most `size` bytes into `info`, plain old data.
+            let n = unsafe { libc::proc_pidinfo(self.pid? as libc::c_int, libc::PROC_PIDVNODEPATHINFO, 0, (&raw mut info).cast(), size) };
+            // SAFETY: the same bytes, read as the fixed-size buffer they are.
+            let path = unsafe { std::slice::from_raw_parts((&raw const info.pvi_cdir.vip_path).cast::<u8>(), libc::MAXPATHLEN as usize) };
+            let len = path.iter().position(|b| *b == 0)?;
+            (n == size && len > 0).then(|| std::ffi::OsStr::from_bytes(&path[..len]).into())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            std::fs::read_link(format!("/proc/{}/cwd", self.pid?)).ok()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            None
+        }
+    }
+
     /// Ends the session: stops input and kills the program.
     pub fn close(&self) {
         let _ = self.input.send(WriterMessage::Stop);
@@ -216,6 +262,26 @@ mod tests {
     }
 
     #[test]
+    fn cwd_follows_cd() {
+        let dir = std::env::temp_dir().join(format!("glyphium cwd é {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let want = dir.canonicalize().unwrap();
+        let profile = Profile { command: Some("/bin/bash".into()), args: vec!["--norc".into(), "--noprofile".into()], cwd: Some("/".into()), ..Default::default() };
+        let dims = Dimensions { cols: 80, rows: 24, pixel_width: 0, pixel_height: 0 };
+        let (session, events) = Session::open(&profile, dims, 1, || {}).unwrap();
+        thread::spawn(move || while events.recv().is_ok() {});
+        assert_eq!(session.cwd(), Some("/".into()));
+        session.write(format!("cd '{}'\r", dir.display()).into_bytes());
+        let end = Instant::now() + Duration::from_secs(5);
+        while session.cwd().as_ref() != Some(&want) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let got = session.cwd();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(got, Some(want));
+    }
+
+    #[test]
     fn shell_idle_follows_the_foreground_job() {
         let profile = Profile { command: Some("/bin/bash".into()), args: vec!["--norc".into(), "--noprofile".into()], ..Default::default() };
         let dims = Dimensions { cols: 80, rows: 24, pixel_width: 0, pixel_height: 0 };
@@ -225,6 +291,8 @@ mod tests {
         assert!(wait_for(&session, true, Duration::from_secs(5)), "idle at the prompt");
         session.write(b"sleep 1\r".to_vec());
         assert!(wait_for(&session, false, Duration::from_secs(2)), "busy while sleep runs");
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        assert_eq!(session.foreground_name().as_deref(), Some("sleep"));
         assert!(wait_for(&session, true, Duration::from_secs(5)), "idle again after sleep");
     }
 }

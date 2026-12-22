@@ -1223,6 +1223,7 @@ name = "glyphium-session-host"
 version = "0.0.0"
 dependencies = [
  "glyphium-terminal-core",
+ "libc",
  "portable-pty",
 ]
 

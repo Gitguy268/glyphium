@@ -136,9 +136,27 @@ pub fn on_path(cmd: &str) -> bool {
     !cmd.contains('/') && std::env::var("PATH").unwrap_or_default().split(':').any(|d| Path::new(d).join(cmd).is_file())
 }
 
+/// A path as one shell word; plain names stay as they are.
+pub fn quote(path: &str) -> String {
+    if !path.is_empty() && path.chars().all(|c| c.is_alphanumeric() || "/._-+,:@%".contains(c)) {
+        return path.to_string();
+    }
+    format!("'{}'", path.replace('\'', r"'\''"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quotes_paths_for_the_shell() {
+        assert_eq!(quote("/tmp/a-b_1.txt"), "/tmp/a-b_1.txt");
+        assert_eq!(quote("/tmp/é"), "/tmp/é");
+        assert_eq!(quote("/a b/$(rm x)"), "'/a b/$(rm x)'");
+        assert_eq!(quote("it's"), r"'it'\''s'");
+        assert_eq!(quote("a\nb"), "'a\nb'");
+        assert_eq!(quote(""), "''");
+    }
 
     #[test]
     fn names_from_paths_and_login_argv() {

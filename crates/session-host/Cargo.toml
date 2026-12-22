@@ -10,5 +10,8 @@ description = "Local shell sessions: PTY or ConPTY, bounded output, ordered inpu
 [dependencies]
 portable-pty = "0.9"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 glyphium-terminal-core = { path = "../terminal-core" }

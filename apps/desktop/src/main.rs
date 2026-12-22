@@ -27,6 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use glyphium_session_host::{Dimensions, Profile, Session, SessionEvent};
 use glyphium_terminal_core::input::{KeyAction, KeyInput, MouseAction, MouseButton, MouseInput, key_from_code, mods};
+use glyphium_terminal_core::search::FindState;
 use glyphium_terminal_core::{CursorStyle, Frame, Rgb, Terminal, attrs};
 use glyphium_terminal_render::{FontConfig, PaneRect, PaneView, Renderer};
 use layout::{Direction, Node, PaneId, Rect};
@@ -47,6 +48,10 @@ const BLINK: Duration = Duration::from_millis(530);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How long a short notice, such as the theme name, stays in the top bar.
 const NOTICE: Duration = Duration::from_millis(1500);
+/// Search time per drawn frame, so a huge scrollback never holds up typing.
+const FIND_BUDGET: Duration = Duration::from_millis(8);
+/// Mixed into the background of matches other than the current one.
+const MATCH: Rgb = Rgb { r: 245, g: 184, b: 46 };
 
 struct Pane {
     term: Terminal,
@@ -89,6 +94,23 @@ pub enum PromptInput {
     Enter,
     Escape,
     ClearQueue,
+}
+
+/// The find bar, for the pane it was opened in.
+struct Find {
+    pane: PaneId,
+    text: String,
+    state: FindState,
+}
+
+/// What a key press does in the find bar.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FindInput {
+    Text(String),
+    Backspace,
+    Older,
+    Newer,
+    Close,
 }
 
 /// The "Queue next:" line in the top bar, for the pane it was opened in. With `ask` set it is
@@ -155,6 +177,9 @@ enum Action {
     Focus(Direction),
     Copy,
     Paste,
+    Find,
+    FindOlder,
+    FindNewer,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -197,6 +222,9 @@ const MENU_ACTIONS: &[(&str, Action)] = &[
     ("close", Action::ClosePane),
     ("copy", Action::Copy),
     ("paste", Action::Paste),
+    ("find", Action::Find),
+    ("find-older", Action::FindOlder),
+    ("find-newer", Action::FindNewer),
     ("next-theme", Action::NextTheme),
     ("zoom-in", Action::ZoomIn),
     ("zoom-out", Action::ZoomOut),
@@ -231,6 +259,9 @@ struct App {
     translucent: bool,
     banner: Option<String>,
     pending_paste: Option<String>,
+    /// Panes waiting for a yes before they close.
+    pending_close: Option<Vec<PaneId>>,
+    find: Option<Find>,
     prompt: Option<Prompt>,
     notice: Option<(String, Instant)>,
     /// Height of the title bar the panes were laid out below, in pixels.
@@ -267,7 +298,8 @@ struct App {
     mouse_px: (f32, f32),
     pressed: u32,
     drag: Option<Drag>,
-    last_click: Option<(Instant, PaneId, (u16, u16))>,
+    /// When and where the last click was, and how many quick clicks led up to it.
+    last_click: Option<(Instant, PaneId, (u16, u16), u8)>,
     preedit: String,
     clipboard: Option<arboard::Clipboard>,
     profile: Profile,
@@ -330,6 +362,8 @@ impl App {
             translucent: false,
             banner: None,
             pending_paste: None,
+            pending_close: None,
+            find: None,
             prompt: None,
             bar_px: 0,
             queue_supported,
@@ -440,7 +474,6 @@ impl App {
     fn open_pane(&mut self) -> PaneId {
         let id = self.next_id;
         self.next_id += 1;
-        let gpu = self.gpu.as_ref().unwrap();
         let (proxy, pending) = (self.proxy.clone(), self.wake_pending.clone());
         let wake = move || {
             if !pending.swap(true, Ordering::SeqCst) {
@@ -449,7 +482,13 @@ impl App {
         };
         // The real size comes from the next layout pass, before any shell output is drawn.
         let dims = Dimensions { cols: 80, rows: 24, pixel_width: 0, pixel_height: 0 };
-        let (session, events) = Session::open(&self.session_profile(), dims, id, wake).expect("start shell");
+        let mut profile = self.session_profile();
+        // A new tab or split starts where the current pane is.
+        if let Some(dir) = self.focused_pane().and_then(|p| p.session.cwd()).filter(|d| d.is_dir()) {
+            profile.cwd = Some(dir);
+        }
+        let gpu = self.gpu.as_ref().unwrap();
+        let (session, events) = Session::open(&profile, dims, id, wake).expect("start shell");
         let mut term = Terminal::new(dims.cols, dims.rows, self.config.scrollback);
         term.set_theme(self.themes.resolve(&self.config, &self.theme, self.dark_appearance).0.as_ref());
         if let Some(seq) = self.config.cursor_sequence() {
@@ -543,6 +582,117 @@ impl App {
         }
         if !self.tabs.is_empty() {
             self.tab_changed();
+        }
+    }
+
+    /// Closes panes, asking first if a program is running or commands are queued in them.
+    fn ask_close(&mut self, ids: Vec<PaneId>) {
+        self.clear_banner();
+        let mut busy = vec![];
+        for p in ids.iter().filter_map(|id| self.panes.get(id)) {
+            // A program started with -e owns the terminal itself, so it never looks idle or busy.
+            if p.session.shell_idle() == Some(false) || !self.queue_supported {
+                busy.push(format!("{} is still running", p.session.foreground_name().unwrap_or_else(|| "A program".into())));
+            } else if p.queue.len() > 0 {
+                busy.push(format!("{} queued", if p.queue.len() == 1 { "A command is".into() } else { format!("{} commands are", p.queue.len()) }));
+            }
+        }
+        let what = match busy.as_slice() {
+            [] => return self.close_panes(ids),
+            [one] => one.clone(),
+            many => format!("{} panes are busy", many.len()),
+        };
+        self.pending_close = Some(ids);
+        self.banner = Some(format!("{what}. Close anyway? Enter closes, any other key cancels."));
+        self.request_redraw();
+    }
+
+    /// With no tabs left, the event loop ends the app.
+    fn close_panes(&mut self, ids: Vec<PaneId>) {
+        for id in ids {
+            self.close_pane(id);
+        }
+        self.hover = None;
+    }
+
+    /// The answer to the close question.
+    fn answer_close(&mut self, yes: bool) {
+        let ids = self.pending_close.take();
+        self.clear_banner();
+        if yes {
+            self.close_panes(ids.unwrap_or_default());
+        }
+    }
+
+    /// True while the find bar is open. Closes it first if its pane lost the focus or is gone.
+    fn finding(&mut self) -> bool {
+        if self.find.as_ref().is_some_and(|f| self.tabs.get(self.active).is_none_or(|t| t.focused != f.pane)) {
+            self.close_find();
+        }
+        self.find.is_some()
+    }
+
+    fn close_find(&mut self) {
+        if let Some(pane) = self.find.take().and_then(|f| self.panes.get_mut(&f.pane)) {
+            pane.term.find_end();
+        }
+        self.request_redraw();
+    }
+
+    fn find_input(&mut self, input: FindInput) {
+        let Some(f) = &mut self.find else { return };
+        let Some(pane) = self.panes.get_mut(&f.pane) else { return };
+        match input {
+            FindInput::Text(text) => f.text.extend(text.chars().filter(|c| !c.is_control())),
+            FindInput::Backspace => {
+                f.text.pop();
+            }
+            FindInput::Older | FindInput::Newer => {
+                pane.term.find_step(input == FindInput::Older);
+                return self.request_redraw();
+            }
+            FindInput::Close => return self.close_find(),
+        }
+        pane.term.find(&f.text);
+        self.request_redraw();
+    }
+
+    fn find_key(&mut self, event: &winit::event::KeyEvent) {
+        let shift = self.mods.shift_key();
+        self.find_input(match &event.logical_key {
+            Key::Named(NamedKey::Escape) => FindInput::Close,
+            Key::Named(NamedKey::Enter) if shift => FindInput::Newer,
+            Key::Named(NamedKey::Enter | NamedKey::ArrowUp) => FindInput::Older,
+            Key::Named(NamedKey::ArrowDown) => FindInput::Newer,
+            Key::Named(NamedKey::Backspace) => FindInput::Backspace,
+            _ if self.mods.control_key() || self.mods.super_key() => return,
+            _ => match event.text_with_all_modifiers() {
+                Some(t) => FindInput::Text(t.to_string()),
+                None => return,
+            },
+        });
+    }
+
+    /// Searches a little further, and asks for another frame if there is more to do.
+    fn search_on(&mut self) {
+        if !self.finding() {
+            return;
+        }
+        let Some(f) = &mut self.find else { return };
+        let Some(pane) = self.panes.get_mut(&f.pane) else { return };
+        let end = Instant::now() + FIND_BUDGET;
+        f.state = pane.term.find_refresh(|| Instant::now() < end);
+        if !f.state.done {
+            self.request_redraw();
+        }
+    }
+
+    fn find_status(f: &Find) -> String {
+        match f.state {
+            _ if f.text.is_empty() => String::new(),
+            FindState { index: Some(i), total, done } => format!("{} of {total}{}", i + 1, if done { "" } else { "…" }),
+            FindState { done: false, .. } => "Searching…".into(),
+            _ => "No matches".into(),
         }
     }
 
@@ -708,6 +858,7 @@ impl App {
             hover: self.hover,
             prompt,
             toast: self.notice.as_ref().map(|(t, _)| t.clone()),
+            find: self.find.as_ref().map(|f| chrome::FindInfo { text: f.text.clone(), status: Self::find_status(f) }),
             warning: self.banner.clone(),
             background: bg,
             foreground: fg,
@@ -739,10 +890,8 @@ impl App {
                 self.tab_changed();
             }
             Hit::CloseTab(i) => {
-                for id in self.tabs[i].root.panes() {
-                    self.close_pane(id);
-                }
-                self.hover = None;
+                let ids = self.tabs[i].root.panes();
+                self.ask_close(ids);
             }
             Hit::NewTab => self.new_tab(),
             Hit::Queue => {
@@ -1351,6 +1500,17 @@ impl App {
             pane.term.update_frame(&mut pane.frame);
             let is_focused = *id == focused && self.focused_window;
             let preedit_row = Self::decorate(&mut pane.frame, is_focused, self.blink_on, &self.preedit);
+            let spans = pane.term.find_spans(pane.frame.cols as usize, pane.frame.rows.len());
+            for s in &spans {
+                let row = &mut pane.frame.rows[s.row];
+                let (bg, t) = (pane.frame.background, 0.4);
+                let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+                for cell in &mut row.cells[s.from..=s.to] {
+                    cell.bg = Some(Rgb { r: mix(bg.r, MATCH.r), g: mix(bg.g, MATCH.g), b: mix(bg.b, MATCH.b) });
+                }
+                row.dirty = true;
+                pane.term.mark_row_dirty(s.row);
+            }
             let changed = gpu.renderer.update(&mut pane.view, &pane.frame);
             self.force_redraw |= changed;
             if let Some(y) = preedit_row {
@@ -1377,6 +1537,7 @@ impl App {
             self.apply_layout();
         }
         self.sync_title();
+        self.search_on();
         let opacity = self.effective_opacity();
         let gpu = self.gpu.as_mut().unwrap();
         gpu.renderer.set_background_alpha(opacity);
@@ -1473,6 +1634,9 @@ impl App {
             "KeyE" => Action::SplitDown,
             "BracketRight" => Action::NextTab,
             "BracketLeft" => Action::PrevTab,
+            "KeyF" => Action::Find,
+            "KeyG" if mac_shift => Action::FindNewer,
+            "KeyG" => Action::FindOlder,
             "KeyC" => Action::Copy,
             "KeyV" => Action::Paste,
             "Equal" => Action::ZoomIn,
@@ -1488,13 +1652,13 @@ impl App {
     }
 
     /// A menu item by id: `action:ID` (see [`MENU_ACTIONS`]) or `theme:NAME`.
-    fn menu_command(&mut self, id: &str, event_loop: &ActiveEventLoop) {
+    fn menu_command(&mut self, id: &str) {
         if let Some(name) = id.strip_prefix("theme:") {
             self.set_theme(name.to_string());
         } else if let Some(name) = id.strip_prefix("extra:") {
             self.offer_extra(name);
         } else if let Some(&(_, action)) = id.strip_prefix("action:").and_then(|a| MENU_ACTIONS.iter().find(|(n, _)| *n == a)) {
-            self.dispatch(action, true, event_loop);
+            self.dispatch(action, true);
         } else {
             eprintln!("glyphium: unknown menu item {id:?}");
         }
@@ -1503,7 +1667,7 @@ impl App {
     /// Runs an action from the menu or a key. If the other path ran the same action a moment
     /// ago, this is the same press arriving twice and is dropped. With the queue prompt open,
     /// only actions that make sense there reach it.
-    fn dispatch(&mut self, action: Action, from_menu: bool, event_loop: &ActiveEventLoop) {
+    fn dispatch(&mut self, action: Action, from_menu: bool) {
         let now = Instant::now();
         let other = if from_menu { self.last_key } else { self.last_menu };
         if other.is_some_and(|(a, t)| a == action && now.duration_since(t) < SAME_PRESS) {
@@ -1520,7 +1684,7 @@ impl App {
         if self.settings.is_some() {
             match action {
                 Action::Settings => self.close_settings(true),
-                Action::Quit => self.run_action(action, event_loop),
+                Action::Quit => self.run_action(action),
                 _ => {}
             }
             return;
@@ -1533,15 +1697,27 @@ impl App {
                     }
                 }
                 Action::ClearQueue => self.prompt_input(PromptInput::ClearQueue),
-                Action::Quit => self.run_action(action, event_loop),
+                Action::Quit => self.run_action(action),
                 _ => {}
             }
             return;
         }
+        if self.finding() {
+            match action {
+                Action::Paste => {
+                    if let Some(text) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
+                        self.find_input(FindInput::Text(text));
+                    }
+                    return;
+                }
+                Action::QueueCommand | Action::Ask | Action::Settings | Action::Cheatsheet => self.close_find(),
+                _ => {}
+            }
+        }
         if action != Action::Paste {
             self.clear_banner();
         }
-        self.run_action(action, event_loop);
+        self.run_action(action);
     }
 
     /// Creates the config file from the template if needed, then opens it in the text editor.
@@ -1558,12 +1734,12 @@ impl App {
         self.show_notice("Editing settings: save, then come back to this window".into());
     }
 
-    fn run_action(&mut self, action: Action, event_loop: &ActiveEventLoop) {
+    fn run_action(&mut self, action: Action) {
         match action {
             Action::NewTab => self.new_tab(),
             Action::ClosePane => {
                 if let Some(id) = self.tabs.get(self.active).map(|t| t.focused) {
-                    self.close_pane(id);
+                    self.ask_close(vec![id]);
                 }
             }
             Action::NextTab | Action::PrevTab => {
@@ -1594,6 +1770,16 @@ impl App {
                     self.paste(text);
                 }
             }
+            Action::Find | Action::FindOlder | Action::FindNewer if !self.finding() => {
+                if let Some(pane) = self.tabs.get(self.active).map(|t| t.focused) {
+                    self.preedit.clear();
+                    self.find = Some(Find { pane, text: String::new(), state: FindState::default() });
+                    self.request_redraw();
+                }
+            }
+            Action::Find => {}
+            Action::FindOlder => self.find_input(FindInput::Older),
+            Action::FindNewer => self.find_input(FindInput::Newer),
             Action::ZoomIn => self.set_font(self.font_px + 2.0),
             Action::ZoomOut => self.set_font((self.font_px - 2.0).max(6.0)),
             Action::ZoomReset => self.set_font((self.config.font_pt * self.window().scale_factor() as f32).round()),
@@ -1644,11 +1830,7 @@ impl App {
                 self.cheatsheet = true;
                 self.request_redraw();
             }
-            Action::Quit => {
-                self.panes.clear();
-                self.tabs.clear();
-                event_loop.exit();
-            }
+            Action::Quit => self.ask_close(self.panes.keys().copied().collect()),
         }
     }
 
@@ -1694,6 +1876,7 @@ impl App {
     fn clear_banner(&mut self) {
         if self.banner.take().is_some() {
             self.pending_paste = None;
+            self.pending_close = None;
             self.layout_dirty = true;
             self.request_redraw();
         }
@@ -1720,6 +1903,22 @@ impl App {
             self.blink_on = true;
             self.next_blink = Instant::now() + BLINK;
             self.request_redraw();
+        }
+    }
+
+    /// The address at a cell: a program's own link first, else one written as plain text.
+    fn link_at(&self, id: PaneId, cell: (u16, u16)) -> Option<String> {
+        let term = &self.panes.get(&id)?.term;
+        term.hyperlink_at(cell).or_else(|| term.url_at(cell))
+    }
+
+    /// Types a dropped file's path, quoted for the shell.
+    fn drop_file(&mut self, path: &Path) {
+        let text = shell_integration::quote(&path.to_string_lossy()) + " ";
+        if self.prompt.is_some() {
+            self.prompt_input(PromptInput::Paste(text));
+        } else if self.settings.is_none() {
+            self.paste(text);
         }
     }
 
@@ -1782,20 +1981,23 @@ impl App {
                     return;
                 }
                 if (self.mods.super_key() || (self.mods.control_key() && !cfg!(target_os = "macos")))
-                    && let Some(uri) = self.panes[&id].term.hyperlink_at(cell)
+                    && let Some(uri) = self.link_at(id, cell)
                 {
                     open_link(&uri);
                     return;
                 }
                 let now = Instant::now();
-                let double = self.last_click.is_some_and(|(t, p, c)| now - t < DOUBLE_CLICK && p == id && c == cell);
-                self.last_click = Some((now, id, cell));
+                let clicks = match self.last_click {
+                    Some((t, p, c, n)) if now - t < DOUBLE_CLICK && p == id && c == cell => n % 3 + 1,
+                    _ => 1,
+                };
+                self.last_click = Some((now, id, cell, clicks));
                 let pane = self.panes.get_mut(&id).unwrap();
                 pane.term.clear_selection();
-                if double {
-                    pane.term.select_word(cell);
-                } else {
-                    self.drag = Some(Drag { pane: id, start: cell, moved: false });
+                match clicks {
+                    2 => pane.term.select_word(cell),
+                    3 => pane.term.select_line(cell),
+                    _ => self.drag = Some(Drag { pane: id, start: cell, moved: false }),
                 }
             }
             ElementState::Released => {
@@ -1855,6 +2057,12 @@ impl App {
             for _ in 0..whole.abs() as u32 {
                 self.report_mouse(id, MouseAction::Press, Some(button));
             }
+        } else if pane.term.wheel_sends_arrows() && !self.mods.shift_key() {
+            let key = key_from_code(if whole > 0.0 { "ArrowUp" } else { "ArrowDown" }).unwrap_or(0);
+            for _ in 0..whole.abs() as u32 {
+                let bytes = pane.term.encode_key(&KeyInput { action: KeyAction::Press, key, mods: 0, consumed_mods: 0, text: None, unshifted: 0 });
+                pane.session.write(bytes);
+            }
         } else {
             pane.term.scroll_viewport(-(whole as isize));
             self.request_redraw();
@@ -1876,6 +2084,13 @@ impl App {
         let r = self.tabs.get(self.active).and_then(|t| self.panes.get(&t.focused)).map_or(Rect { x: 0, y: 0, w: 0, h: 0 }, |p| p.rect);
         let pad = self.pad_px;
         PhysicalPosition::new((r.x + pad + col as u32 * m.width + m.width / 2) as f64, (r.y + pad + row as u32 * m.height + m.height / 2) as f64)
+    }
+
+    fn expect(&mut self, what: &str, ok: bool, detail: &str) {
+        self.report.get_or_insert_with(Default::default).check(what, ok, detail);
+        if !ok {
+            self.exit_code = 1;
+        }
     }
 
     fn check_screen(&mut self, text: &str, wanted: bool) {
@@ -1908,11 +2123,11 @@ impl App {
                     self.send_key(&KeyInput { action: KeyAction::Press, key, mods: 0, consumed_mods: 0, text: None, unshifted: 0 });
                 }
                 Step::Paste(text) => self.paste(text),
-                Step::NewTab => self.run_action(Action::NewTab, event_loop),
-                Step::SplitRight => self.run_action(Action::SplitRight, event_loop),
-                Step::SplitDown => self.run_action(Action::SplitDown, event_loop),
-                Step::NextTab => self.run_action(Action::NextTab, event_loop),
-                Step::ClosePane => self.run_action(Action::ClosePane, event_loop),
+                Step::NewTab => self.run_action(Action::NewTab),
+                Step::SplitRight => self.run_action(Action::SplitRight),
+                Step::SplitDown => self.run_action(Action::SplitDown),
+                Step::NextTab => self.run_action(Action::NextTab),
+                Step::ClosePane => self.run_action(Action::ClosePane),
                 Step::Zoom(px) => self.set_font(self.font_px + px),
                 Step::Resize(w, h) => {
                     let _ = self.window().request_inner_size(PhysicalSize::new(w, h));
@@ -1929,9 +2144,10 @@ impl App {
                     self.mouse_moved(self.cell_px(to));
                     self.mouse_button(ElementState::Released, 1);
                 }
-                Step::DoubleClick(cell) => {
+                Step::Clicks(cell, n) => {
                     self.mouse_moved(self.cell_px(cell));
-                    for _ in 0..2 {
+                    self.last_click = None;
+                    for _ in 0..n {
                         self.mouse_button(ElementState::Pressed, 1);
                         self.mouse_button(ElementState::Released, 1);
                     }
@@ -1946,6 +2162,25 @@ impl App {
                     if got != text {
                         self.exit_code = 1;
                     }
+                }
+                Step::ExpectLink(cell, want) => {
+                    let got = self.tabs.get(self.active).and_then(|t| self.link_at(t.focused, cell));
+                    self.expect(&format!("link at {cell:?} is {want:?}"), got == want, &format!("got {got:?}"));
+                }
+                Step::Drop(path) => self.drop_file(Path::new(&path)),
+                Step::Find(input) => self.find_input(input),
+                Step::ExpectFind(want) => {
+                    // The search advances with each frame.
+                    self.redraw();
+                    let got = self.find.as_ref().map_or("closed".into(), Self::find_status);
+                    self.expect(&format!("find bar shows {want:?}"), got == want, &format!("got {got:?}"));
+                }
+                Step::CloseWindow => self.ask_close(self.panes.keys().copied().collect()),
+                Step::Answer(yes) => self.answer_close(yes),
+                Step::ExpectWarning(want) => {
+                    let got = self.banner.clone().unwrap_or_default();
+                    let ok = if want.is_empty() { got.is_empty() } else { got.contains(&want) };
+                    self.expect(&format!("warning {want:?}"), ok, &format!("got {got:?}"));
                 }
                 Step::ExpectBlink => {
                     let (before, _, ms) = self.report.as_ref().and_then(|r| r.idle_baseline).expect("report-idle first");
@@ -1996,8 +2231,8 @@ impl App {
                         self.exit_code = 1;
                     }
                 }
-                Step::OpenQueue => self.run_action(Action::QueueCommand, event_loop),
-                Step::OpenAsk => self.run_action(Action::Ask, event_loop),
+                Step::OpenQueue => self.run_action(Action::QueueCommand),
+                Step::OpenAsk => self.run_action(Action::Ask),
                 Step::ExpectAsk(want) => {
                     let got = self.prompt.as_ref().and_then(|p| p.ask.as_ref()).map_or("closed".to_string(), |a| match &a.step {
                         AskStep::Typing => "typing".into(),
@@ -2075,7 +2310,7 @@ impl App {
                         self.exit_code = 1;
                     }
                 }
-                Step::Menu(id) => self.menu_command(&id, event_loop),
+                Step::Menu(id) => self.menu_command(&id),
                 Step::ClickChrome(target) => {
                     use chrome::Hit;
                     let hit = match target.split_once(' ') {
@@ -2109,7 +2344,7 @@ impl App {
                     self.mouse_button(ElementState::Pressed, 1);
                     self.mouse_button(ElementState::Released, 1);
                 }
-                Step::OpenSettings => self.run_action(Action::Settings, event_loop),
+                Step::OpenSettings => self.run_action(Action::Settings),
                 Step::SettingsKey(input) => self.settings_input(input),
                 Step::ExpectPrompt(open) => {
                     let got = self.prompt.is_some();
@@ -2255,7 +2490,7 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         let event = match event {
-            UserEvent::Menu(id) => return self.menu_command(&id, event_loop),
+            UserEvent::Menu(id) => return self.menu_command(&id),
             UserEvent::Assist(e) => return self.assist_event(e),
             other => other,
         };
@@ -2272,13 +2507,10 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => {
-                self.panes.clear();
-                self.tabs.clear();
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => self.ask_close(self.panes.keys().copied().collect()),
+            WindowEvent::DroppedFile(path) => self.drop_file(&path),
             WindowEvent::RedrawRequested => {
                 self.redraw();
                 self.set_ime_area();
@@ -2322,10 +2554,19 @@ impl ApplicationHandler<UserEvent> for App {
                     PhysicalKey::Code(c) => format!("{c:?}"),
                     PhysicalKey::Unidentified(_) => String::new(),
                 };
+                // Holding a modifier on the way to a shortcut must not answer or cancel anything.
+                let modifier = matches!(event.logical_key, Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta));
+                if self.pending_close.is_some() && event.state == ElementState::Pressed && !modifier && self.shortcut(&code, self.mods).is_none() {
+                    // A held key repeats; only a fresh Enter is an answer.
+                    if !event.repeat {
+                        self.answer_close(event.logical_key == Key::Named(NamedKey::Enter));
+                    }
+                    return;
+                }
                 if self.cheatsheet {
-                    if event.state == ElementState::Pressed && !matches!(event.logical_key, Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta)) {
+                    if event.state == ElementState::Pressed && !modifier {
                         match self.shortcut(&code, self.mods) {
-                            Some(a) => self.dispatch(a, false, event_loop),
+                            Some(a) => self.dispatch(a, false),
                             None => {
                                 self.cheatsheet = false;
                                 self.request_redraw();
@@ -2337,7 +2578,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.settings.is_some() {
                     if event.state == ElementState::Pressed {
                         match self.shortcut(&code, self.mods) {
-                            Some(a @ (Action::Quit | Action::Settings)) => self.dispatch(a, false, event_loop),
+                            Some(a @ (Action::Quit | Action::Settings)) => self.dispatch(a, false),
                             Some(_) => {}
                             None => self.settings_key(&event),
                         }
@@ -2347,7 +2588,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.prompt.is_some() {
                     if event.state == ElementState::Pressed {
                         if self.shortcut(&code, self.mods) == Some(Action::Quit) {
-                            self.run_action(Action::Quit, event_loop);
+                            self.run_action(Action::Quit);
                             return;
                         }
                         self.prompt_key(&event, &code);
@@ -2355,15 +2596,19 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 if event.state == ElementState::Pressed {
-                    // Holding a modifier on the way to the paste shortcut must not cancel it.
-                    let modifier = matches!(event.logical_key, Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super | NamedKey::Meta));
                     if self.banner.is_some() && !modifier && self.shortcut(&code, self.mods) != Some(Action::Paste) {
                         self.clear_banner();
                     }
                     if let Some(action) = self.shortcut(&code, self.mods) {
-                        self.dispatch(action, false, event_loop);
+                        self.dispatch(action, false);
                         return;
                     }
+                }
+                if self.finding() {
+                    if event.state == ElementState::Pressed {
+                        self.find_key(&event);
+                    }
+                    return;
                 }
                 let text = event.text_with_all_modifiers().filter(|t| !t.chars().all(char::is_control));
                 let m = Self::key_mods(self.mods);
@@ -2392,6 +2637,8 @@ impl ApplicationHandler<UserEvent> for App {
                     self.preedit.clear();
                     if let Some(p) = &mut self.prompt {
                         p.text.extend(text.chars().filter(|c| !c.is_control()));
+                    } else if self.finding() {
+                        self.find_input(FindInput::Text(text));
                     } else if let Some(pane) = self.focused_pane() {
                         pane.term.scroll_to_bottom();
                         pane.session.write(text.into_bytes());
@@ -2399,8 +2646,8 @@ impl ApplicationHandler<UserEvent> for App {
                     self.request_redraw();
                 }
                 Ime::Preedit(text, _) => {
-                    // Composition draws at the pane's cursor; the queue prompt takes commits only.
-                    self.preedit = if self.prompt.is_some() { String::new() } else { text };
+                    // Composition draws at the pane's cursor; the queue prompt and find bar take commits only.
+                    self.preedit = if self.prompt.is_some() || self.find.is_some() { String::new() } else { text };
                     self.request_redraw();
                 }
                 Ime::Enabled | Ime::Disabled => {}

@@ -1,0 +1,18 @@
+# Plain addresses, line selection and dropped files.
+wait 800
+type PS1='$ '; clear\r
+wait 300
+type printf 'see (https://example.com/a_(b)?q=1), or this\012  two words here  \012'\r
+wait 300
+expect-link 10 1 https://example.com/a_(b)?q=1
+expect-link 1 1
+triple-click 5 2
+expect-selection two words here
+type echo x
+drop /tmp/it's a file.txt
+wait 200
+expect-screen echo x'/tmp/it'\''s a file.txt'
+type \r
+wait 200
+expect-screen x/tmp/it's a file.txt
+quit
