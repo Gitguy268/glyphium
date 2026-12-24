@@ -14,9 +14,7 @@ A GPU-rendered terminal emulator in Rust, built on libghostty-vt.
 
 <p align="center"><sub>Screenshots are the app's own captures laid over a sample wallpaper, since a translucent window shows whatever is behind it.</sub></p>
 
-<!-- live-links -->
 **Project page:** [gitguy268.github.io/glyphium](https://gitguy268.github.io/glyphium/) · [glyphium-red.vercel.app](https://glyphium-red.vercel.app)
-<!-- /live-links -->
 
 ## Install with Homebrew
 
@@ -50,7 +48,6 @@ The Linux build is new and only checked in CI. Your shell runs on the host throu
 
 </details>
 
-<!-- run-steps:start -->
 ## Run it locally, step by step
 
 1. **Install [Rust](https://rustup.rs)**, [Zig](https://ziglang.org/download/), which builds the terminal core, and [CMake](https://cmake.org), which builds llama.cpp for the command assistant (`brew install zig cmake` on a Mac).
@@ -77,7 +74,6 @@ The Linux build is new and only checked in CI. Your shell runs on the host throu
    ```
 
 5. **Quit** by closing the window. The first build takes several minutes. To build without the assistant's model runner (no CMake needed), use `cargo run --release -p glyphium --no-default-features`; recipes and typo fixes still work.
-<!-- run-steps:end -->
 
 ## Using it
 
