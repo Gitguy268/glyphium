@@ -17,6 +17,14 @@ expect-screen 23
 key PageDown
 wait 300
 screenshot less.png
+# The wheel scrolls less, which has not asked for the mouse.
+type g
+wait 200
+expect-not-screen 40
+wheel -10
+wait 300
+expect-screen 38
+expect-not-screen 500
 type q
 wait 300
 quit

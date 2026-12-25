@@ -576,10 +576,12 @@ pub fn cheatsheet() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
     let glyphium = vec![
         (format!("{k}K"), "ask for a command in plain English"),
         (format!("{ks}⏎"), "queue a command for after this one"),
+        (format!("{k}F  /  {k}G"), "find in the scrollback / next match"),
         (format!("{k}T  /  {k}W"), "new tab  /  close"),
         (format!("{k}D"), "split right (and down with Shift)"),
         (format!("{k}[  {k}]"), "previous / next tab"),
         (format!("{k}+  {k}−  {k}0"), "bigger / smaller / actual size"),
+        (format!("{k}click"), "open a link"),
         (format!("{k},"), "settings, including the shell for new tabs"),
     ];
     let own = |rows: &[(&str, &'static str)]| rows.iter().map(|(a, b)| (a.to_string(), *b)).collect::<Vec<_>>();

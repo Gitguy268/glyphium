@@ -1,0 +1,43 @@
+# Closing asks first when a program runs or commands are queued, and only then.
+wait 800
+type PS1='$ '\r
+new-tab
+wait 600
+# An idle shell closes at once.
+menu action:close
+expect-tabs 1
+expect-warning 
+type sleep 30\r
+wait 300
+menu action:close
+expect-warning sleep is still running
+screenshot close-guard.png
+answer no
+expect-warning 
+expect-tabs 1
+menu action:quit
+expect-warning sleep is still running
+# Asking to quit again is not an answer.
+menu action:quit
+expect-warning sleep is still running
+answer no
+new-tab
+wait 600
+click-chrome close 1
+expect-warning sleep is still running
+expect-tabs 2
+answer yes
+expect-tabs 1
+expect-warning 
+split-right
+wait 600
+type sleep 30\r
+wait 300
+queue echo later
+close-window
+expect-warning sleep is still running
+answer yes
+wait 1000
+# The app has quit by now, so nothing below runs.
+expect-tabs 0
+quit

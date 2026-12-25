@@ -155,6 +155,27 @@ fn encode_with(mut f: impl FnMut(*mut c_char, usize, *mut usize) -> GhosttyResul
     buf
 }
 
+/// The address in a run of text without spaces: from its scheme on, without the punctuation
+/// around it. A closing bracket stays if the address opened it, as in Wikipedia links.
+fn url_in(text: &str) -> Option<&str> {
+    let start = ["https://", "http://", "mailto:"].iter().filter_map(|s| text.find(s)).min()?;
+    let mut url = &text[start..];
+    while let Some(last) = url.chars().last() {
+        let open = match last {
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            '.' | ',' | ';' | ':' | '!' | '?' | '*' | '…' => '\0',
+            _ => break,
+        };
+        if url.matches(open).count() >= url.matches(last).count() {
+            break;
+        }
+        url = &url[..url.len() - last.len_utf8()];
+    }
+    (url.split_once(':')?.1.trim_start_matches('/').len() > 1).then_some(url)
+}
+
 impl Terminal {
     /// Bytes to send to the application for this key; empty when the key produces nothing.
     pub fn encode_key(&mut self, input: &KeyInput) -> Vec<u8> {
@@ -180,6 +201,13 @@ impl Terminal {
     /// True when the application has asked for mouse events.
     pub fn mouse_tracking(&self) -> bool {
         self.get(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING)
+    }
+
+    /// True when the wheel should send arrow keys: a full-screen program that has not asked for
+    /// mouse events, such as less or man (alternate scroll, mode 1007).
+    pub fn wheel_sends_arrows(&self) -> bool {
+        let screen: GhosttyTerminalScreen = self.get(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN);
+        screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE && self.mode(MODE_ALT_SCROLL) && !self.mouse_tracking()
     }
 
     /// Bytes for a mouse event, positioned in pixels; empty when the application's mouse mode
@@ -285,17 +313,45 @@ impl Terminal {
         check(unsafe { ghostty_terminal_set(self.term, GHOSTTY_TERMINAL_OPT_SELECTION, &sel as *const _ as *const c_void) }, "select");
     }
 
-    /// Selects the word under a viewport cell.
-    pub fn select_word(&mut self, cell: (u16, u16)) {
-        let Some(r) = self.viewport_ref(cell.0, cell.1) else { return };
+    /// The word at a viewport cell; `boundaries` replaces Ghostty's own word breaks if not empty.
+    fn word_at(&self, cell: (u16, u16), boundaries: &[u32]) -> Option<GhosttySelection> {
         let mut sel: GhosttySelection = unsafe { zeroed() };
         sel.size = size_of::<GhosttySelection>();
         let mut options: GhosttyTerminalSelectWordOptions = unsafe { zeroed() };
         options.size = size_of::<GhosttyTerminalSelectWordOptions>();
-        options.ref_ = r;
-        if unsafe { ghostty_terminal_select_word(self.term, &options, &mut sel) } == GHOSTTY_SUCCESS {
+        options.ref_ = self.viewport_ref(cell.0, cell.1)?;
+        if !boundaries.is_empty() {
+            options.boundary_codepoints = boundaries.as_ptr();
+            options.boundary_codepoints_len = boundaries.len();
+        }
+        (unsafe { ghostty_terminal_select_word(self.term, &options, &mut sel) } == GHOSTTY_SUCCESS).then_some(sel)
+    }
+
+    /// Selects the word under a viewport cell.
+    pub fn select_word(&mut self, cell: (u16, u16)) {
+        if let Some(sel) = self.word_at(cell, &[]) {
             check(unsafe { ghostty_terminal_set(self.term, GHOSTTY_TERMINAL_OPT_SELECTION, &sel as *const _ as *const c_void) }, "select word");
         }
+    }
+
+    /// Selects the whole line under a viewport cell, soft wraps included.
+    pub fn select_line(&mut self, cell: (u16, u16)) {
+        let Some(r) = self.viewport_ref(cell.0, cell.1) else { return };
+        let mut sel: GhosttySelection = unsafe { zeroed() };
+        sel.size = size_of::<GhosttySelection>();
+        let mut options: GhosttyTerminalSelectLineOptions = unsafe { zeroed() };
+        options.size = size_of::<GhosttyTerminalSelectLineOptions>();
+        options.ref_ = r;
+        if unsafe { ghostty_terminal_select_line(self.term, &options, &mut sel) } == GHOSTTY_SUCCESS {
+            check(unsafe { ghostty_terminal_set(self.term, GHOSTTY_TERMINAL_OPT_SELECTION, &sel as *const _ as *const c_void) }, "select line");
+        }
+    }
+
+    /// A web or mail address written as plain text at a viewport cell, soft wraps included.
+    pub fn url_at(&self, cell: (u16, u16)) -> Option<String> {
+        let breaks: Vec<u32> = "\0 \t\"'`<>|│".chars().map(u32::from).collect();
+        let sel = self.word_at(cell, &breaks)?;
+        url_in(&self.text_of(&sel)?).map(str::to_string)
     }
 
     pub fn clear_selection(&mut self) {
@@ -304,11 +360,17 @@ impl Terminal {
 
     /// The selected text, with soft wraps joined.
     pub fn selection_text(&self) -> Option<String> {
+        self.text_of(ptr::null())
+    }
+
+    /// Text of a selection; null is the current one.
+    fn text_of(&self, selection: *const GhosttySelection) -> Option<String> {
         let mut options: GhosttyTerminalSelectionFormatOptions = unsafe { zeroed() };
         options.size = size_of::<GhosttyTerminalSelectionFormatOptions>();
         options.emit = GHOSTTY_FORMATTER_FORMAT_PLAIN;
         options.unwrap = true;
         options.trim = true;
+        options.selection = selection;
         let (mut p, mut n) = (ptr::null_mut::<u8>(), 0usize);
         let r = unsafe { ghostty_terminal_selection_format_alloc(self.term, ptr::null(), options, &mut p, &mut n) };
         if r != GHOSTTY_SUCCESS {
@@ -320,4 +382,58 @@ impl Terminal {
     }
 }
 
+const MODE_ALT_SCROLL: GhosttyMode = crate::mode(1007, false);
 pub(crate) const MODE_FOCUS_EVENT: GhosttyMode = crate::mode(1004, false);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_addresses_without_surrounding_punctuation() {
+        for (text, want) in [
+            ("https://example.com/a?b=1&c=2#d", Some("https://example.com/a?b=1&c=2#d")),
+            ("(https://example.com).", Some("https://example.com")),
+            ("[docs](https://example.com/x),", Some("https://example.com/x")),
+            ("https://en.wikipedia.org/wiki/Rust_(film)", Some("https://en.wikipedia.org/wiki/Rust_(film)")),
+            ("url=http://localhost:8080/", Some("http://localhost:8080/")),
+            ("mailto:a@example.com;", Some("mailto:a@example.com")),
+            ("https://", None),
+            ("file:///etc/passwd", None),
+            ("example.com", None),
+        ] {
+            assert_eq!(url_in(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn url_at_joins_soft_wraps_and_stops_at_quotes() {
+        let mut t = Terminal::new(20, 5, 100);
+        t.write(b"see \"https://example.com/long/path\" ok\r\n");
+        let url = Some("https://example.com/long/path".to_string());
+        assert_eq!(t.url_at((6, 0)), url);
+        assert_eq!(t.url_at((3, 1)), url, "on the wrapped row");
+        assert_eq!(t.url_at((1, 0)), None);
+        assert_eq!(t.url_at((5, 4)), None, "an empty cell");
+    }
+
+    #[test]
+    fn select_line_takes_the_wrapped_line() {
+        let mut t = Terminal::new(10, 5, 100);
+        t.write(b"one\r\nabcdefghijklm no\r\nlast");
+        t.select_line((1, 2));
+        assert_eq!(t.selection_text().as_deref(), Some("abcdefghijklm no"));
+    }
+
+    #[test]
+    fn wheel_sends_arrows_only_in_full_screen_programs_without_mouse() {
+        let mut t = Terminal::new(20, 5, 100);
+        assert!(!t.wheel_sends_arrows());
+        t.write(b"\x1b[?1049h");
+        assert!(t.wheel_sends_arrows(), "on by default, as in Ghostty and xterm.js");
+        t.write(b"\x1b[?1000h");
+        assert!(!t.wheel_sends_arrows());
+        t.write(b"\x1b[?1000l\x1b[?1007l");
+        assert!(!t.wheel_sends_arrows());
+    }
+}

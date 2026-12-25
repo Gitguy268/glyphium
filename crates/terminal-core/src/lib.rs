@@ -6,6 +6,7 @@
 //! render-state API, which reports dirty rows, so an unchanged row costs nothing.
 
 pub mod input;
+pub mod search;
 pub mod theme;
 
 pub use theme::Theme;
@@ -133,6 +134,10 @@ pub struct Terminal {
     #[allow(clippy::box_collection)]
     replies: Box<Vec<u8>>,
     encoders: input::Encoders,
+    /// Null unless a search is open.
+    search: GhosttySearch,
+    /// The search has not reached its first match yet.
+    find_first: bool,
     force_dirty: Vec<usize>,
     selection: Option<Rgb>,
     theme_generation: u64,
@@ -161,7 +166,7 @@ impl Terminal {
             let cluster = GhosttyTerminalModeConfig { mode: MODE_GRAPHEME_CLUSTER, value: true };
             check(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &cluster as *const _ as *const c_void), "mode 2027");
         }
-        Self { term, render, row_iter, row_cells, replies, encoders: input::Encoders::new(), force_dirty: vec![], selection: None, theme_generation: 0 }
+        Self { term, render, row_iter, row_cells, replies, encoders: input::Encoders::new(), search: ptr::null_mut(), find_first: false, force_dirty: vec![], selection: None, theme_generation: 0 }
     }
 
     /// Sets the default colours, or restores Ghostty's with `None`. Colours a program set
@@ -402,6 +407,7 @@ fn apply_style(cell: &mut Cell, s: &GhosttyStyle, background: Rgb) {
 impl Drop for Terminal {
     fn drop(&mut self) {
         unsafe {
+            ghostty_search_free(self.search);
             ghostty_render_state_row_cells_free(self.row_cells);
             ghostty_render_state_row_iterator_free(self.row_iter);
             ghostty_render_state_free(self.render);

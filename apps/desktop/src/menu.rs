@@ -85,7 +85,18 @@ impl AppMenu {
             let _ = extras.append(&sub);
         }
         let help = Submenu::with_items("Help", true, &[&item("cheatsheet", "Cheatsheet", CMD, Some(Code::Slash))]).expect("help menu");
-        let edit = Submenu::with_items("Edit", true, &[&item("copy", "Copy", CMD, Some(Code::KeyC)), &item("paste", "Paste", CMD, Some(Code::KeyV))]).expect("edit menu");
+        let edit = Submenu::with_items(
+            "Edit",
+            true,
+            &[
+                &item("copy", "Copy", CMD, Some(Code::KeyC)),
+                &item("paste", "Paste", CMD, Some(Code::KeyV)),
+                &sep(),
+                &item("find", "Find…", CMD, Some(Code::KeyF)),
+                &item("find-older", "Find Next (Older)", CMD, Some(Code::KeyG)),
+                &item("find-newer", "Find Previous (Newer)", CMD_SHIFT, Some(Code::KeyG)),
+            ],
+        ).expect("edit menu");
         let theme_menu = Submenu::new("Theme", true);
         let view = Submenu::with_items(
             "View",

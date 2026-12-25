@@ -83,6 +83,12 @@ pub struct AskInfo {
     pub hints: String,
 }
 
+/// The find bar: what is searched for, and "2 of 17".
+pub struct FindInfo {
+    pub text: String,
+    pub status: String,
+}
+
 pub struct SettingsInfo {
     /// (label, value) per row.
     pub rows: Vec<(String, String)>,
@@ -106,7 +112,8 @@ pub struct Input {
     pub hover: Option<Hit>,
     pub prompt: Option<PromptInfo>,
     pub toast: Option<String>,
-    /// The paste question: a toast that stands out until answered.
+    pub find: Option<FindInfo>,
+    /// The paste or close question: a toast that stands out until answered.
     pub warning: Option<String>,
     pub background: Rgb,
     pub foreground: Rgb,
@@ -280,12 +287,36 @@ pub fn layout(input: &Input, measure: &mut dyn FnMut(&str, f32, bool) -> f32) ->
         shapes.push(Shape::Rect { x: d.x, y: d.y, w: d.w, h: d.h, radius: 0.0, color: ink(0.16) });
     }
 
+    if let Some(f) = &input.find {
+        let pad = 12.0 * s;
+        let bw = (320.0 * s).min(w - 20.0 * s);
+        let bh = 32.0 * s;
+        let (x, y) = (w - bw - 10.0 * s, bar_h + 8.0 * s);
+        shapes.push(Shape::Rect { x, y: y + 3.0 * s, w: bw, h: bh, radius: 10.0 * s, color: [0.0, 0.0, 0.0, 0.22] });
+        shapes.push(Shape::Rect { x, y, w: bw, h: bh, radius: 10.0 * s, color: color(mix(bg, fg, 0.08), 1.0) });
+        shapes.push(Shape::Ring { x, y, w: bw, h: bh, radius: 10.0 * s, width: 1.5 * s, color: color(input.accent, 0.75) });
+        hits.push((Area { x, y, w: bw, h: bh }, Hit::Popover));
+        let sw = measure(&f.status, small, false);
+        shapes.push(Shape::Text { x: x + bw - pad - sw, y: y + (bh - line(small)) / 2.0, text: f.status.clone(), size_px: small, bold: false, ui: true, color: ink(0.55) });
+        // Long text keeps its end, where typing happens, in view.
+        let room = bw - 3.0 * pad - sw;
+        let mut text = f.text.clone();
+        while !text.is_empty() && measure(&text, ui, false) > room {
+            text.remove(0);
+        }
+        let tw = measure(&text, ui, false);
+        let ty = y + (bh - line(ui)) / 2.0;
+        let (shown, ink_a) = if text.is_empty() { ("Find".to_string(), 0.3) } else { (text, 0.95) };
+        shapes.push(Shape::Text { x: x + pad, y: ty, text: shown, size_px: ui, bold: false, ui: true, color: ink(ink_a) });
+        shapes.push(Shape::Rect { x: x + pad + tw + 1.0 * s, y: y + 8.0 * s, w: 2.0 * s, h: bh - 16.0 * s, radius: 1.0 * s, color: color(input.accent, 1.0) });
+    }
+
     // Toasts sit under the bar, centred, over the terminal text.
     let toast = input.warning.as_ref().map(|t| (t, true)).or(input.toast.as_ref().map(|t| (t, false)));
     if let Some((text, warn)) = toast {
         let max = (w - 40.0 * s).max(60.0 * s);
-        let text = fit(text, max - 32.0 * s, ui, false, measure);
-        let tw = measure(&text, ui, false);
+        let text = fit(text, max - 32.0 * s, ui, warn, measure);
+        let tw = measure(&text, ui, warn);
         let (tw_box, th) = (tw + 32.0 * s, 30.0 * s);
         let x = (w - tw_box) / 2.0;
         let y = bar_h + 10.0 * s;
@@ -678,6 +709,7 @@ mod tests {
             hover: None,
             prompt: None,
             toast: None,
+            find: None,
             warning: None,
             background: Rgb { r: 20, g: 20, b: 20 },
             foreground: Rgb { r: 230, g: 230, b: 230 },

@@ -1,0 +1,25 @@
+# New tabs and splits start in the focused pane's folder.
+wait 800
+type PS1='$ '; mkdir -p "$TMPDIR/glyphium e2e/sub"; cd "$TMPDIR/glyphium e2e/sub"\r
+wait 300
+new-tab
+wait 700
+type PS1='$ '; echo "in ${PWD##*/}"\r
+wait 300
+expect-screen in sub
+type cd /usr\r
+wait 200
+split-right
+wait 700
+type PS1='$ '; echo "in $PWD"\r
+wait 300
+expect-screen in /usr
+# A folder that is gone falls back to the default.
+type mkdir -p "$TMPDIR/glyphium e2e/gone"; cd "$TMPDIR/glyphium e2e/gone"; rmdir "$PWD"; rm -r "$TMPDIR/glyphium e2e/sub"; rmdir "$TMPDIR/glyphium e2e"\r
+wait 300
+new-tab
+wait 700
+type echo "still-$((1+1))"\r
+wait 300
+expect-screen still-2
+quit

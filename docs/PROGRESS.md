@@ -189,3 +189,17 @@ They chose: an Ask popover plus a command-not-found hook; a shell picker plus an
   - fish inside Glyphium, since fish isn't installed on this Mac. The hook file itself was run in fish 4.2 (TabShell's Ubuntu image, with TabShell's own hook removed): it printed one OSC 7777 sequence, then fish's usual message, and put `XDG_DATA_DIRS` back.
   - Linux, Windows and the Flatpak (which now has `--share=network` for the download).
   - CI's first build of llama.cpp.
+
+## 2026-12-22: find, close question, folders, mouse and links
+
+Branch `daily-driver`. The user chose all four.
+
+- **Find** (`terminal-core/src/search.rs`, `Find` in `main.rs`): wraps Ghostty's `ghostty_search_*`. The current match is the terminal's selection. Other matches get a tinted background in `sync_panes`, and their rows are re-read on the next frame.
+  - The blocking `ghostty_search_run` took 2 ms on 10,000 lines, 34 ms on 100,000 and over 7 s on 1,000,000 with a match on every line. So `find_refresh` works in small steps, and the app gives it 8 ms per frame. The caller owns the clock, since the core has none.
+  - One feed still copies the list of matches: about 30 ms with 300,000 matches.
+- **Close question** (`ask_close`): busy means `shell_idle() == Some(false)`, queued commands, or a program started with `-e`. Enter confirms. A second Cmd+Q asks again, since a held key repeats. A macOS logout or shutdown does not go through it.
+- **Folders**: `Session::cwd()` reads the shell process's folder (`proc_pidinfo`, `/proc/PID/cwd`), so no shell setup is needed.
+- **Mouse**: `url_at`, `select_line`, `wheel_sends_arrows` (mode 1007), dropped files through `paste`.
+- **Fixed**: warning toasts were measured in regular weight and drawn bold, so the text ran past the pill.
+- **e2e**: new scripts `find`, `close-guard`, `cwd`, `links`, and a wheel check in `programs`. All 22 exit 0; `idle` still draws 0 frames.
+- **Not tested**: real key presses, menu clicks and Finder drops, since scripts enter past the OS event. Linux code for `cwd` and the program name is only compiled in CI.

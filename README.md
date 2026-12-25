@@ -111,6 +111,19 @@ Download [nextcmd.gguf](https://huggingface.co/Lucasgitguy-co/LvW-NextCmd/resolv
 
 At a fresh prompt, Right Arrow inserts the dim suffix for editing. Escape dismisses it. Acceptance never sends Enter. The model ranks a fixed list of reviewed commands locally. Suggestions stop after unsupported edits, and existing shell suggestions take precedence. This experimental model missed its next-command improvement target.
 
+### Find
+
+Press **Cmd+F** (or **Edit › Find…**) and type. Glyphium searches the screen and all of the scrollback, goes to the newest match and highlights the others. **Enter** or **Cmd+G** goes to the next older match, and with **Shift** to the newer one. **Esc** closes the bar and leaves the match selected, so **Cmd+C** copies it. Letters match in upper and lower case.
+
+### Tabs, links and files
+
+- New tabs and splits start in the folder of the pane you are in.
+- Closing a tab, a pane or the window asks first if a program is still running or commands are queued. **Enter** closes, any other key cancels. Jobs in the background (`command &`) are not noticed.
+- **Cmd+click** opens a web or mail address, also one that wraps over two lines.
+- Double-click selects a word, triple-click a line.
+- Drop a file on the window to insert its path, quoted for the shell.
+- The wheel scrolls full-screen programs such as `less` and `man`. Hold Shift to keep it from reaching the program.
+
 ### Ask for a command
 
 <p align="center"><img src="docs/images/ask-demo.webp" alt="A mistyped git command fixed after zsh can't find it, then a plain-English request answered by the model" width="800"></p>
@@ -241,6 +254,8 @@ On Linux and Windows, use Ctrl+Shift where macOS uses Cmd (the theme shortcut is
 | Cmd+[ / Cmd+] | Previous / next tab |
 | Cmd+1…9 | Go to tab |
 | Cmd+C / Cmd+V | Copy selection / paste |
+| Cmd+F | Find |
+| Cmd+G / Cmd+Shift+G | Next older / newer match |
 | Cmd+= / Cmd+- / Cmd+0 | Bigger / smaller / reset font |
 | Shift+PageUp / Shift+PageDown | Scroll back |
 | Cmd+Shift+Enter | Queue the next command |

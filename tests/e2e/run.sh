@@ -29,7 +29,8 @@ for n in "${names[@]}"; do
   fi
   env "${unset_vars[@]}" "${set_vars[@]}" "$bin" --config "$cfg/config.toml" --script "$here/$n.script" -e "${cmd[@]}" &
   pid=$!
-  ( sleep 90; kill -9 $pid 2>/dev/null ) & watchdog=$!
+  # Its output goes nowhere: the sleep outlives the kill below and would hold a pipe open.
+  ( sleep 90; kill -9 $pid ) >/dev/null 2>&1 & watchdog=$!
   wait $pid; rc=$?
   kill $watchdog 2>/dev/null; wait $watchdog 2>/dev/null
   echo "-- $n exit $rc"

@@ -23,9 +23,23 @@ pub enum Step {
     Screenshot(String),
     /// Mouse drag between two cells of the focused pane.
     Drag((u16, u16), (u16, u16)),
-    DoubleClick((u16, u16)),
+    /// Clicks in quick succession: two select a word, three a line.
+    Clicks((u16, u16), usize),
     Wheel(f32),
     ExpectSelection(String),
+    /// The address Cmd+click would open at a cell; `None` for no link there.
+    ExpectLink((u16, u16), Option<String>),
+    /// A file dropped on the window.
+    Drop(String),
+    Find(crate::FindInput),
+    /// The find bar's count, such as `1 of 3`, or `closed`.
+    ExpectFind(String),
+    /// The window's close button.
+    CloseWindow,
+    /// Answers the close question: Enter, or another key.
+    Answer(bool),
+    /// Text in the warning toast; empty for none.
+    ExpectWarning(String),
     ExpectBlink,
     ExpectScreen(String),
     ExpectNotScreen(String),
@@ -79,6 +93,11 @@ fn unescape(s: &str) -> String {
     s.replace("\\n", "\n").replace("\\r", "\r").replace("\\t", "\t").replace("\\e", "\x1b")
 }
 
+fn cell(arg: &str) -> (u16, u16) {
+    let (c, r) = arg.split_once(' ').expect("COLUMN ROW");
+    (c.parse().unwrap(), r.parse().unwrap())
+}
+
 pub fn parse(source: &str) -> Vec<Step> {
     source
         .lines()
@@ -107,10 +126,25 @@ pub fn parse(source: &str) -> Vec<Step> {
                     let n: Vec<u16> = arg.split(' ').map(|v| v.parse().expect("drag C R C R")).collect();
                     Step::Drag((n[0], n[1]), (n[2], n[3]))
                 }
-                "double-click" => {
-                    let (c, r) = arg.split_once(' ').expect("double-click C R");
-                    Step::DoubleClick((c.parse().unwrap(), r.parse().unwrap()))
+                "double-click" => Step::Clicks(cell(arg), 2),
+                "triple-click" => Step::Clicks(cell(arg), 3),
+                "expect-link" => {
+                    let n: Vec<&str> = arg.splitn(3, ' ').collect();
+                    Step::ExpectLink((n[0].parse().unwrap(), n[1].parse().unwrap()), n.get(2).map(|u| u.to_string()))
                 }
+                "drop" => Step::Drop(arg.into()),
+                "find-type" => Step::Find(crate::FindInput::Text(unescape(arg))),
+                "find-key" => Step::Find(match arg {
+                    "Older" => crate::FindInput::Older,
+                    "Newer" => crate::FindInput::Newer,
+                    "Backspace" => crate::FindInput::Backspace,
+                    "Escape" => crate::FindInput::Close,
+                    _ => panic!("find-key Older|Newer|Backspace|Escape"),
+                }),
+                "expect-find" => Step::ExpectFind(arg.into()),
+                "close-window" => Step::CloseWindow,
+                "answer" => Step::Answer(arg == "yes"),
+                "expect-warning" => Step::ExpectWarning(arg.into()),
                 "wheel" => Step::Wheel(arg.parse().expect("wheel LINES")),
                 "expect-selection" => Step::ExpectSelection(unescape(arg)),
                 "expect-blink" => Step::ExpectBlink,
