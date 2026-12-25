@@ -506,7 +506,11 @@ impl OscScanner {
                 if self.esc {
                     self.buf.pop();
                 }
-                if let Some(line) = parse_hook(&self.buf) {
+                if let Some(data) = self.buf.strip_prefix(b"next;") {
+                    if let Ok(data) = std::str::from_utf8(data) {
+                        found.push(format!("\0{data}"));
+                    }
+                } else if let Some(line) = parse_hook(&self.buf) {
                     found.push(line);
                 }
                 self.buf.clear();

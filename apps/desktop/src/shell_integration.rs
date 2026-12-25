@@ -21,6 +21,18 @@ unset GLYPHIUM_ZDOTDIR
 "#;
 
 const ZSH_HOOK: &str = r#"# Glyphium: tell the terminal about a command zsh can't find, so it can offer a fix.
+if [[ -n $GLYPHIUM_NEXTCMD ]]; then
+  unset GLYPHIUM_NEXTCMD
+  function _glyphium_nextcmd {
+    local rc=$? folder=${PWD:t} branch
+    branch=$(command git symbolic-ref -q --short HEAD 2>/dev/null)
+    [[ $folder == *[^a-zA-Z0-9._-]* ]] && folder='?'
+    [[ $branch == *[^a-zA-Z0-9._/-]* ]] && branch='?'
+    printf '\e]7777;next;%d;%s;%s\a' "$rc" "${folder:-?}" "${branch:-?}" >&2
+  }
+  typeset -ga precmd_functions
+  precmd_functions=(_glyphium_nextcmd $precmd_functions)
+fi
 if (( ! $+functions[command_not_found_handler] )); then
   command_not_found_handler() {
     [[ -t 2 ]] && printf '\e]7777;assist;%s\a' "$(printf '%s' "$*" | base64 | tr -d '\n')" >&2

@@ -14,9 +14,7 @@ A GPU-rendered terminal emulator in Rust, built on libghostty-vt.
 
 <p align="center"><sub>Screenshots are the app's own captures laid over a sample wallpaper, since a translucent window shows whatever is behind it.</sub></p>
 
-<!-- live-links -->
 **Project page:** [gitguy268.github.io/glyphium](https://gitguy268.github.io/glyphium/) · [glyphium-red.vercel.app](https://glyphium-red.vercel.app)
-<!-- /live-links -->
 
 ## Install with Homebrew
 
@@ -50,7 +48,6 @@ The Linux build is new and only checked in CI. Your shell runs on the host throu
 
 </details>
 
-<!-- run-steps:start -->
 ## Run it locally, step by step
 
 1. **Install [Rust](https://rustup.rs)**, [Zig](https://ziglang.org/download/), which builds the terminal core, and [CMake](https://cmake.org), which builds llama.cpp for the command assistant (`brew install zig cmake` on a Mac).
@@ -77,7 +74,6 @@ The Linux build is new and only checked in CI. Your shell runs on the host throu
    ```
 
 5. **Quit** by closing the window. The first build takes several minutes. To build without the assistant's model runner (no CMake needed), use `cargo run --release -p glyphium --no-default-features`; recipes and typo fixes still work.
-<!-- run-steps:end -->
 
 ## Using it
 
@@ -108,6 +104,12 @@ Limits:
 </details>
 
 <p align="center"><img src="docs/images/queue.webp" alt="The queue popover under the Queue button, with two commands waiting" width="800"></p>
+
+### NextCmd ghost text
+
+Download [nextcmd.gguf](https://huggingface.co/Lucasgitguy-co/LvW-NextCmd/resolve/main/nextcmd.gguf) to `~/.config/glyphium/models/nextcmd.gguf` and restart Glyphium. This requires the built-in model feature, zsh and the shell hook. Set `nextcmd = false` in config.toml to turn it off.
+
+At a fresh prompt, Right Arrow inserts the dim suffix for editing. Escape dismisses it. Acceptance never sends Enter. The model ranks a fixed list of reviewed commands locally. Suggestions stop after unsupported edits, and existing shell suggestions take precedence. This experimental model missed its next-command improvement target.
 
 ### Find
 

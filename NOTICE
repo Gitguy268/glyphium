@@ -100,3 +100,36 @@ Ideas, no code:
   VTE, GNOME Terminal, Ptyxis: LGPL-3.0 / GPL-3.0. Behaviour comparison only.
   0nn0/terminal-mac-cheatsheet: no licence. The Cheatsheet follows its idea of a short list of the
   most used commands and shortcuts; none of its text was copied.
+
+LvW-NextCmd command list
+
+Adapted from the public LvW-NextCmd dataset, https://huggingface.co/datasets/Lucasgitguy-co/LvW-NextCmd. Filtered, deduplicated and sorted.
+
+Valdemar Švábenský, Jan Vykopal, Pavel Seda and Pavel Čeleda. Dataset of shell commands used by participants of hands-on cybersecurity training. Data in Brief 38 (2021), 107398. https://doi.org/10.1016/j.dib.2021.107398
+Data version 4, https://doi.org/10.5281/zenodo.8136017, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/. Restricted to ordinary shell commands, identifiers removed, paths filtered, grouped as history and next command.
+
+NL2Bash data/bash, copyright 2020 NL2Bash dataset. MIT, terms below. Only filtered commands are used. No repository code is included.
+
+Original synthetic sessions and filtered output from Qwen2.5-Coder-7B-Instruct (Qwen team, Apache-2.0) are released under CC BY 4.0. https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF
+
+MIT License
+
+Copyright (c) 2020 NL2Bash dataset
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
