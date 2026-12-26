@@ -37,7 +37,7 @@ jobs:
             .tools/ghostty/include
             .tools/ghostty/zig-out
           key: ghostty-${{ runner.os }}-${{ runner.arch }}-${{ env.GHOSTTY_COMMIT }}-zig${{ env.ZIG_VERSION }}
-      - uses: mlugg/setup-zig@v2.2.1
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         if: steps.ghostty-cache.outputs.cache-hit != 'true'
         with:
           version: ${{ env.ZIG_VERSION }}
